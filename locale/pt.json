@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "OpenRouter routing",
+    "description": "Chooses the upstream provider or specific endpoint OpenRouter uses for each configured model, with ordered alternatives when you want them.",
+    "detail": "docs/DETAIL.md"
+  }
+}

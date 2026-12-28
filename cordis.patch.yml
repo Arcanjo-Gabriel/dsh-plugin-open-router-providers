@@ -1,0 +1,7 @@
+# OpenRouter upstream provider routing per model.
+- insert:
+    - id: openrouter-routing
+      name: 'dsh-openrouter-routing'
+      config:
+        enabled: true
+        rules: []
