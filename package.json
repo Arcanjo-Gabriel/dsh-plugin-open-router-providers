@@ -3,6 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "description": "Choose the OpenRouter upstream provider for each configured model, with a configuration page under Plugins in DeepSeek Harness.",
+  "license": "MIT",
+  "author": "Nuno Boloto",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Arcanjo-Gabriel/dsh-plugin-open-router-providers.git"
+  },
+  "homepage": "https://github.com/Arcanjo-Gabriel/dsh-plugin-open-router-providers",
+  "bugs": {
+    "url": "https://github.com/Arcanjo-Gabriel/dsh-plugin-open-router-providers/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "openrouter",
+    "llm-routing"
+  ],
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -19,6 +35,7 @@
     "docs/DETAIL.md",
     "README.md",
     "README.pt.md",
+    "LICENSE",
     "icon.svg"
   ],
   "engines": {
