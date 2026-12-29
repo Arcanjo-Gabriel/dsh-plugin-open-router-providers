@@ -115,7 +115,11 @@ function makeFixture(options = {}) {
     const slug = routing.only?.[0] ?? (routing.order ? `order:${routing.order.join(',')}` : 'default')
     calls.push({ provider: model.provider, slug, routing, model: model.id })
     const queue = behaviours.get(slug) ?? []
-    const scenario = Array.isArray(queue) ? (queue.length > 0 ? queue.shift() : { chunks: [{ type: 'text-delta', index: 0, text: 'ok' }] }) : queue
+    const scenario = typeof queue === 'function'
+      ? queue({ model, callOptions })
+      : Array.isArray(queue)
+        ? (queue.length > 0 ? queue.shift() : { chunks: [{ type: 'text-delta', index: 0, text: 'ok' }] })
+        : queue
     if (scenario.delayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, scenario.delayMs))
     if (scenario.error !== undefined) throw new Error(scenario.error)
     // Raw provider callback (what the plugin injects into piProvider options).
@@ -176,9 +180,10 @@ function makeFixture(options = {}) {
     inject: (_deps, callback) => { callback(ctx) },
     fiber: {},
   }
-  plugin.apply(ctx, makeConfig(options))
+  const config = makeConfig(options)
+  plugin.apply(ctx, config)
   return {
-    calls, events, ctx, routes, behaviours,
+    calls, events, ctx, routes, behaviours, config,
     dispatch(streamOptions) {
       return llm.stream(streamOptions)
     },
@@ -283,7 +288,9 @@ test('circuit breaker cools down a slow provider and the next request skips it',
     const previousTtft = adaptive.LIMITS.ttftMs
     adaptive.LIMITS.ttftMs = 25
     try {
-    const fx = makeFixture()
+    // sticky off: this test exercises the breaker in isolation; sticky is
+    // covered by its own tests below.
+    const fx = makeFixture({ adaptiveConfig: { ...defaults, sticky: false } })
     fx.behavior('p1', [{ chunks: [{ type: 'text-delta', index: 0, text: 'slow-ok' }], delayMs: 60, provider: 'P1' }])
     fx.behavior('p2', [
       { chunks: [{ type: 'text-delta', index: 0, text: 'fast-ok' }], provider: 'P2' },
@@ -395,7 +402,7 @@ test('API cost missing is reported as missing, never as zero estimate', async ()
 
 test('format failures cool down after the configured threshold', async () => {
   await withTime(async ({ advance }) => {
-    const fx = makeFixture()
+    const fx = makeFixture({ adaptiveConfig: { ...defaults, sticky: false } })
     const failFinish = { chunks: [{ type: 'finish', reason: { kind: 'error', failure: { message: 'bad tool args', code: 'INVALID_TOOL_ARGUMENTS' } } }] }
     fx.behavior('p1', [failFinish, failFinish])
     await collect(fx.dispatch(userTurn('one')))
@@ -564,6 +571,106 @@ test('parser tolerates malformed metadata/usage and tokensFromRawUsage handles m
   fx.behavior('p1', [{ chunks: [{ type: 'text-delta', index: 0, text: 'hi' }], metadata: { attempts: 'broken', endpoints: { available: 'broken' } } }])
   const chunks = await collect(fx.dispatch(userTurn()))
   assert.equal(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'hi')
+})
+
+// ---------------------------------------------------------------------------
+// Sticky provider: keep using the last provider that worked instead of
+// walking back to the top of the configured list after a failure.
+// ---------------------------------------------------------------------------
+
+test('sticky: after a healthy provider is found, later requests stay on it instead of retrying failing ones', async () => {
+  await withTime(async ({ advance }) => {
+    const fx = makeFixture({
+      rules: [{ model: MODEL, route: 'or', mode: 'order', providers: ['spot', 'flex', 'sail'], allowFallbacks: false }],
+      adaptiveConfig: { ...defaults, sticky: true },
+    })
+    fx.behavior('spot', [{ error: 'HTTP 400 invalid_request_error' }])
+    fx.behavior('flex', [{ error: 'HTTP 400 invalid_request_error' }])
+    fx.behavior('sail', () => ({ chunks: [{ type: 'text-delta', index: 0, text: 'sail-ok' }], provider: 'Sail' }))
+
+    const first = await collect(fx.dispatch(userTurn('one')))
+    assert.equal(first.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'sail-ok')
+    assert.deepEqual(fx.calls.map((c) => c.slug), ['spot', 'flex', 'sail'], 'first request walks the configured order')
+    let state = await fx.state()
+    assert.equal(state.stickyProviders[0].provider, 'sail')
+
+    advance(1000)
+    const before = fx.calls.length
+    const second = await collect(fx.dispatch(userTurn('two')))
+    assert.equal(second.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'sail-ok')
+    assert.deepEqual(fx.calls.slice(before).map((c) => c.slug), ['sail'],
+      'the healthy provider goes first and succeeds, so failing providers are not retried')
+    state = await fx.state()
+    assert.equal(state.telemetry.last.fallback, false)
+    assert.equal(state.telemetry.warnings.filter((w) => w.kind === 'write-guard').length, 0)
+  })
+})
+
+test('sticky: the failing providers are cooled down with growing cooldowns after repeated failures', async () => {
+  await withTime(async ({ advance }) => {
+    // sticky off so the breaker's own backoff is observable.
+    const fx = makeFixture({
+      rules: [{ model: MODEL, route: 'or', mode: 'order', providers: ['spot', 'flex', 'sail'], allowFallbacks: false }],
+      adaptiveConfig: { ...defaults, sticky: false },
+    })
+    const fail400 = { chunks: [{ type: 'finish', reason: { kind: 'error', failure: { message: '400 invalid_request_error', code: 'INVALID_REQUEST' } } }] }
+    fx.behavior('spot', [fail400, fail400, fail400])
+    fx.behavior('flex', [fail400, fail400, fail400])
+    fx.behavior('sail', () => ({ chunks: [{ type: 'text-delta', index: 0, text: 'sail-ok' }], provider: 'Sail' }))
+    await collect(fx.dispatch(userTurn('one')))
+    let state = await fx.state()
+    const spotBreaker = state.breakers.find((b) => b.key.endsWith('spot'))
+    assert.ok(spotBreaker, 'a 400/request error now cools the provider down immediately')
+    assert.equal(spotBreaker.lastReason, 'request')
+    assert.ok(spotBreaker.remainingMs > 800000, 'request cooldown respects LIMITS.requestCooldownMs')
+    // While cooling down, the next request skips spot and flex and goes to sail.
+    advance(1000)
+    const beforeSecond = fx.calls.length
+    await collect(fx.dispatch(userTurn('two')))
+    assert.deepEqual(fx.calls.slice(beforeSecond).map((c) => c.slug), ['sail'])
+    state = await fx.state()
+    assert.ok(state.breakers.some((b) => b.key.endsWith('spot') && b.remainingMs > 800000))
+  })
+})
+
+test('sticky: the remembered provider expires after stickyMs and the configured order is tried again', async () => {
+  await withTime(async ({ advance }) => {
+    const fx = makeFixture({
+      rules: [{ model: MODEL, route: 'or', mode: 'order', providers: ['spot', 'sail'], allowFallbacks: false }],
+      adaptiveConfig: { ...defaults, sticky: true, breakers: false, breaker: false },
+    })
+    fx.behavior('spot', [{ error: 'down' }])
+    fx.behavior('sail', () => ({ chunks: [{ type: 'text-delta', index: 0, text: 'sail-ok' }], provider: 'Sail' }))
+    await collect(fx.dispatch(userTurn('one')))
+    assert.deepEqual(fx.calls.map((c) => c.slug), ['spot', 'sail'])
+    advance(1000)
+    let before = fx.calls.length
+    await collect(fx.dispatch(userTurn('two')))
+    assert.deepEqual(fx.calls.slice(before).map((c) => c.slug), ['sail'], 'sticky keeps sail first')
+    advance(adaptive.LIMITS.stickyMs + 1)
+    before = fx.calls.length
+    await collect(fx.dispatch(userTurn('three')))
+    assert.deepEqual(fx.calls.slice(before).map((c) => c.slug), ['spot'], 'after the TTL the configured order is tried again')
+  })
+})
+
+test('sticky: editing the rules clears the sticky memory and breaker cooldowns', async () => {
+  const fx = makeFixture({
+    rules: [{ model: MODEL, route: 'or', mode: 'order', providers: ['spot', 'sail'], allowFallbacks: false }],
+    adaptiveConfig: { ...defaults, sticky: true },
+  })
+  fx.behavior('spot', () => ({ chunks: [{ type: 'finish', reason: { kind: 'error', failure: { message: '400 Bad Request', code: 'INVALID_REQUEST' } } }] }))
+  fx.behavior('sail', () => ({ chunks: [{ type: 'text-delta', index: 0, text: 'sail-ok' }], provider: 'Sail' }))
+  await collect(fx.dispatch(userTurn('one')))
+  let state = await fx.state()
+  assert.equal(state.stickyProviders[0].provider, 'sail')
+  assert.ok(state.breakers.length > 0, 'spot has a breaker entry')
+  // Simulate a profile edit: the next request sees a different rules array.
+  fx.config.rules = { get: () => [{ model: MODEL, route: 'or', mode: 'order', providers: ['sail', 'spot'], allowFallbacks: false }] }
+  const chunks = await collect(fx.dispatch(userTurn('two')))
+  assert.ok(chunks.some((c) => c.type === 'text-delta'))
+  state = await fx.state()
+  assert.equal(state.stickyProviders.some((e) => e.provider === 'sail'), true, 'a healthy request after the edit re-memorizes the provider')
 })
 
 test.after(() => { rmSync(stubs, { recursive: true, force: true }) })

@@ -149,6 +149,8 @@ window.__ModuleLoader__.load({
       panelCostNote: 'Real cost comes from OpenRouter usage.cost when present. Estimated cost multiplies tokens by the cached catalog price (cache-write price may be absent and is estimated at input price).',
       panelBreakers: 'Cooling down (circuit breaker)',
       panelBreakersEmpty: 'No provider cooling down.',
+      panelSticky: 'Sticky provider (kept first for 30 min)',
+      panelBreakerStreak: '({n} consecutive failures)',
       panelWarnings: 'Warnings',
       panelWarningsEmpty: 'No warnings.',
       panelDismiss: 'Dismiss',
@@ -189,6 +191,8 @@ window.__ModuleLoader__.load({
       reasonFormat: 'format/tool-call failures',
       reasonError: 'errors',
       reasonRequest: 'request rejected',
+      reasonRateLimit: 'rate limited (429)',
+      reasonServer: 'server error (5xx)',
       reasonOk: 'OK',
       statusOk: 'OK',
       statusError: 'error',
@@ -332,6 +336,8 @@ window.__ModuleLoader__.load({
       panelCostNote: 'Le coût réel provient de usage.cost d’OpenRouter lorsqu’il est présent. Le coût estimé multiplie les jetons par le prix du catalogue en cache (le prix d’écriture en cache peut manquer et est estimé au prix d’entrée).',
       panelBreakers: 'En pause (disjoncteur)',
       panelBreakersEmpty: 'Aucun fournisseur en pause.',
+      panelSticky: 'Fournisseur fixe (gardé en premier 30 min)',
+      panelBreakerStreak: '({n} échecs consécutifs)',
       panelWarnings: 'Avertissements',
       panelWarningsEmpty: 'Aucun avertissement.',
       panelDismiss: 'Masquer',
@@ -372,6 +378,8 @@ window.__ModuleLoader__.load({
       reasonFormat: 'échecs de format/appels d’outils',
       reasonError: 'erreurs',
       reasonRequest: 'requête rejetée',
+      reasonRateLimit: 'limite de débit (429)',
+      reasonServer: 'erreur serveur (5xx)',
       reasonOk: 'OK',
       statusOk: 'OK',
       statusError: 'erreur',
@@ -515,6 +523,8 @@ window.__ModuleLoader__.load({
       panelCostNote: 'O custo real vem de usage.cost do OpenRouter quando presente. O custo estimado multiplica os tokens pelo preço do catálogo em cache (se faltar o preço de escrita de cache, é estimado ao preço de entrada).',
       panelBreakers: 'Em pausa (disjuntor)',
       panelBreakersEmpty: 'Nenhum provedor em pausa.',
+      panelSticky: 'Provedor fixo (mantido primeiro 30 min)',
+      panelBreakerStreak: '({n} falhas seguidas)',
       panelWarnings: 'Avisos',
       panelWarningsEmpty: 'Sem avisos.',
       panelDismiss: 'Dispensar',
@@ -555,6 +565,8 @@ window.__ModuleLoader__.load({
       reasonFormat: 'falhas de formato/chamadas de ferramentas',
       reasonError: 'erros',
       reasonRequest: 'pedido rejeitado',
+      reasonRateLimit: 'limite de taxa (429)',
+      reasonServer: 'erro do servidor (5xx)',
       reasonOk: 'OK',
       statusOk: 'OK',
       statusError: 'erro',
@@ -721,6 +733,7 @@ window.__ModuleLoader__.load({
       const key = {
         'slow-ttft': 'reasonSlowTtft', 'slow-tokps': 'reasonSlowTokps',
         format: 'reasonFormat', error: 'reasonError', request: 'reasonRequest', ok: 'reasonOk',
+        'rate-limit': 'reasonRateLimit', server: 'reasonServer',
       }[reason]
       return key !== undefined ? t(key) : String(reason ?? '')
     }
@@ -1636,6 +1649,7 @@ window.__ModuleLoader__.load({
       const telemetry = value.telemetry ?? null
       const last = telemetry?.last ?? null
       const breakers = Array.isArray(value.breakers) ? value.breakers : []
+      const stickyProviders = Array.isArray(value.stickyProviders) ? value.stickyProviders : []
       const warnings = Array.isArray(telemetry?.warnings) ? telemetry.warnings : []
       const enabled = value.enabled !== false
       const safeMode = value.safeMode ?? null
@@ -1686,13 +1700,23 @@ window.__ModuleLoader__.load({
         telemetry !== null ? TotalsCard(t('panelTurn'), telemetry.turn, t) : null,
         telemetry !== null ? TotalsCard(t('panelSession'), telemetry.session, t) : null,
         h('p', { className: 'orrt-panelHint' }, t('panelCostNote')),
+        stickyProviders.length > 0
+          ? h('div', { className: 'orrt-panelCard' },
+            h('span', { className: 'orrt-panelSection' }, t('panelSticky')),
+            stickyProviders.slice(0, 4).map((entry) => h('div', { key: `${entry.route}\u0000${entry.model}`, className: 'orrt-panelRow' },
+              h('span', { className: 'orrt-panelKey' }, `${entry.route}/${entry.model}`),
+              h('span', { className: 'orrt-panelVal' }, h('code', null, String(entry.provider ?? '—'))))))
+          : null,
         h('div', { className: 'orrt-panelCard' },
           h('span', { className: 'orrt-panelSection' }, t('panelBreakers')),
           breakers.length === 0
             ? h('span', { className: 'orrt-panelHint' }, t('panelBreakersEmpty'))
             : breakers.map((entry) => h('div', { key: String(entry.key), className: 'orrt-panelRow' },
               h('span', { className: 'orrt-panelKey' }, String(entry.key).split('\u0000').slice(-1)[0]),
-              h('span', { className: 'orrt-panelVal' }, t('panelBreakerRemaining', { n: Math.ceil((entry.remainingMs ?? 0) / 1000), reason: breakerReasonText(t, entry.lastReason) }))))),
+              h('span', { className: 'orrt-panelVal' }, t('panelBreakerRemaining', {
+                n: Math.ceil((entry.remainingMs ?? 0) / 1000),
+                reason: breakerReasonText(t, entry.lastReason),
+              })) + (entry.streak > 1 ? ` ${t('panelBreakerStreak', { n: entry.streak })}` : '')))),
         h('div', { className: 'orrt-panelCard' },
           h('span', { className: 'orrt-panelSection' }, t('panelWarnings')),
           visibleWarnings.length === 0

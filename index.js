@@ -25,6 +25,7 @@ import {
   isVisibleContentChunk,
   orderCandidates,
   parseHiddenRoute,
+  preferCandidate,
   conversationFingerprint,
   readAdaptive,
   slowReason,
@@ -137,6 +138,7 @@ const adaptiveSchema = z.object({
   breaker: z.boolean().default(true),
   writeGuard: z.boolean().default(true),
   paidFallback: z.boolean().default(false),
+  sticky: z.boolean().default(true),
 })
 
 const ruleSchema = z.object({
@@ -157,6 +159,7 @@ export const Config = z.object({
     breaker: true,
     writeGuard: true,
     paidFallback: false,
+    sticky: true,
   }),
   sidebar: z.boolean().default(true).volatile(),
   log: z.boolean().default(false),
@@ -628,6 +631,14 @@ export function apply(ctx, config) {
   let failureStreak = 0
   let safeMode = null
   let lastPolicyKey = ''
+  // Last provider that served a request successfully, per route/model. When
+  // the configured list starts with providers that keep failing, the walk
+  // starts from this healthy provider instead of the top of the list.
+  const stickyProvider = new Map()
+  const stickyKeyFor = (provider, modelId) => `${provider}\u0000${modelId}`
+  // Write-guard warnings are deduplicated per session/slug so repeated
+  // fallbacks through the same cold provider do not flood the panel.
+  const writeGuardWarned = new Map()
   // Warm-cache heuristic keyed by route/model/slug/prefix fingerprint.
   const cacheState = new Map()
   // Per-session telemetry, bounded in memory.
@@ -694,6 +705,8 @@ export function apply(ctx, config) {
 
   const policyKeyOf = (settings) => JSON.stringify({
     rules: settings.rules,
+    // Only policy fields that affect routing; a language or sidebar change
+    // must not drop the healthy memory.
     adaptive: settings.adaptive,
   })
 
@@ -1125,7 +1138,15 @@ export function apply(ctx, config) {
 
   /** Adaptive multi-candidate path: user order, sequential, fallback only pre-content. */
   async function* adaptiveStream(options, provider, modelId, rule, settings) {
-    const candidates = orderCandidates(rule.providers, undefined, settings.adaptive.grace)
+    const configured = orderCandidates(rule.providers, undefined, settings.adaptive.grace)
+    const stickyKey = stickyKeyFor(provider, modelId)
+    const stickyEntry = settings.adaptive.sticky ? stickyProvider.get(stickyKey) : undefined
+    const stickyFresh = stickyEntry !== undefined && Date.now() - stickyEntry.at < LIMITS.stickyMs
+    if (stickyEntry !== undefined && !stickyFresh) stickyProvider.delete(stickyKey)
+    const sticky = stickyFresh ? stickyEntry.slug : undefined
+    // The configured order is the fallback order; only the starting point
+    // moves to the last provider that worked (sticky preference).
+    const candidates = preferCandidate(configured, sticky)
     const fingerprint = conversationFingerprint(options.messages)
     const estimatedPrompt = estimatePromptTokens(options)
     const ttftLimitMs = ttftBudgetMs(estimatedPrompt)
@@ -1136,9 +1157,10 @@ export function apply(ctx, config) {
     let lastError = ''
     let attempted = 0
     let writeWarned = false
+    const nowAtStart = Date.now()
     const allCooling = candidates.length > 0 && candidates.every((candidate) =>
       settings.adaptive.breaker
-      && breaker.isCooling(`${provider}\u0000${modelId}\u0000${candidate}`, Date.now()))
+      && breaker.isCooling(`${provider}\u0000${modelId}\u0000${candidate}`, nowAtStart))
 
     const cacheWarmFor = (slug) => {
       if (!settings.adaptive.cache) return false
@@ -1150,6 +1172,14 @@ export function apply(ctx, config) {
       if (!settings.adaptive.writeGuard || writeWarned) return
       if (estimatedPrompt < LIMITS.largeContextTokens) return
       if (cacheWarmFor(nextSlug)) return
+      const warnKey = `${sessionKey(sessionId)}\u0000${nextSlug}`
+      const lastWarn = writeGuardWarned.get(warnKey)
+      if (lastWarn !== undefined && Date.now() - lastWarn < LIMITS.writeGuardDedupeMs) return
+      writeGuardWarned.set(warnKey, Date.now())
+      if (writeGuardWarned.size > MAX_CACHE_STATE) {
+        const oldest = writeGuardWarned.keys().next().value
+        if (oldest !== undefined) writeGuardWarned.delete(oldest)
+      }
       writeWarned = true
       addWarning(sessionId, {
         kind: 'write-guard',
@@ -1236,6 +1266,16 @@ export function apply(ctx, config) {
               breaker.recordSuccess(key, Date.now())
             }
           }
+          // Sticky memory is independent of the circuit breaker: the provider
+          // that just served a healthy request becomes the preferred starting
+          // point for this route/model. A slow response does not overwrite it.
+          if (slow === undefined) {
+            stickyProvider.set(stickyKey, { slug, at: Date.now() })
+            if (stickyProvider.size > MAX_CACHE_STATE) {
+              const oldestSticky = stickyProvider.keys().next().value
+              if (oldestSticky !== undefined) stickyProvider.delete(oldestSticky)
+            }
+          }
           if (settings.adaptive.cache && tokens !== null) {
             if (tokens.cacheReadTokens > 0) {
               cacheState.delete(cacheKey)
@@ -1293,16 +1333,14 @@ export function apply(ctx, config) {
           : failureKind
       let breakerReason = null
       if (settings.adaptive.breaker && outcome !== 'aborted') {
-        if (reasonKind === 'request') {
-          breaker.recordFailure(key, 'request', Date.now())
-          breakerReason = 'request'
-        } else {
-          const failure = breaker.recordFailure(key, reasonKind === 'format' ? 'format' : reasonKind, Date.now(), {
-            failureThreshold: LIMITS.failureThreshold,
-          })
-          breakerReason = reasonKind
-          void failure
-        }
+        // Every failure kind now has a bounded cooldown: request errors cool
+        // down immediately, rate-limit and server errors cool down immediately
+        // and grow with repetition, format/error cool down after the threshold.
+        const failure = breaker.recordFailure(key, reasonKind === 'format' ? 'format' : reasonKind, Date.now(), {
+          failureThreshold: LIMITS.failureThreshold,
+        })
+        breakerReason = reasonKind
+        void failure
       }
       recordAttempt(settings, info, attempt, outcome === 'aborted' ? 'aborted' : 'error', {
         finishKind: attempt.finishKind, error: lastError, breakerReason,
@@ -1453,6 +1491,12 @@ export function apply(ctx, config) {
       lastPolicyKey = policyKey
       failureStreak = 0
       safeMode = null
+      // Editing the rule or the adaptive policy is an explicit reset: clear
+      // breaker cooldowns/streaks and the sticky provider so the new order and
+      // settings take effect immediately.
+      breaker.reset()
+      stickyProvider.clear()
+      writeGuardWarned.clear()
     }
     if (safeMode !== null) {
       if (Date.now() < safeMode.until) return next()
@@ -1504,8 +1548,17 @@ export function apply(ctx, config) {
       observations: [...observations.values()].reverse(),
       canSave: ctx.get('configEditor') !== undefined && ctx.fiber.entry !== undefined,
       breakers: breaker.snapshot(Date.now()),
+      stickyProviders: [...stickyProvider.entries()].map(([key, entry]) => {
+        const [route, model] = key.split('\u0000')
+        return { route, model, provider: entry.slug, at: entry.at }
+      }),
       breakerPolicy: {
         cooldownMs: LIMITS.cooldownMs,
+        rateLimitCooldownMs: LIMITS.rateLimitCooldownMs,
+        requestCooldownMs: LIMITS.requestCooldownMs,
+        cooldownBackoffFactor: LIMITS.cooldownBackoffFactor,
+        maxCooldownMs: LIMITS.maxCooldownMs,
+        stickyMs: LIMITS.stickyMs,
         failureThreshold: LIMITS.failureThreshold,
         ttftMs: LIMITS.ttftMs,
         ttftPer1kTokensMs: LIMITS.ttftPer1kTokensMs,
