@@ -11,6 +11,50 @@ A DeepSeek Harness (DSH) bundle that chooses **which OpenRouter upstream provide
 - Provider/endpoint suggestions fetched from OpenRouter for the selected model, with manual slug entry when offline. The list includes base provider slugs (`fireworks`, all Fireworks endpoints) and specific variants (`fireworks/spot/flex`, `deepinfra/fp8`, `together/spot`).
 - Rules are stored in the profile through DSH's configuration editor (`cordis.patch.yml`), not in a plugin-owned file.
 - A **Last upstream providers observed** section that shows which upstream provider OpenRouter reported for each rerouted route/model, taken from OpenRouter's own routing metadata alongside the preference sent.
+- **Opt-in adaptive routing** (`adaptive.enabled`, on by default in the profile): walks the rule's `providers` list in the configured order and only moves to the next provider after a failure, cooldown or slow first token **before any content is emitted**. The catalog never reorders the list.
+- **Circuit breaker** per route/model/endpoint: 3-minute cooldown after a request exceeds its first-token budget (2.5 s base plus 40 ms per 1k estimated prompt tokens, so ~200k tokens allows ~10.5 s), abnormally low output speed, or repeated format/tool-call failures.
+- **Auto-pause safety net**: after 3 consecutive failed requests the adaptive interception pauses for 10 minutes, warns in the panel/composer, and lets requests go straight through the configured OpenRouter route; editing the plugin config resumes immediately.
+- **Right-sidebar panel** (footer button in the left sidebar → **OpenRouter**): effective provider, fallback flag, tokens spent, cache hit/ratio, TTFT, tok/s and turn/session cost, with API values and local estimates kept **separate and labelled**.
+- **Write containment warning**: before resending a large context (≥64k estimated tokens) to a candidate with no known warm cache, warns in the panel/composer to compact, clear or use a lighter route for short turns.
+- **Temporary opt-in JSONL log** (`log: true`): one line per attempt with model, requested/effective provider, fallback reason, tokens, cache, latency, cost and generation ID; daily files in `$DSH_HOME/logs/openrouter-routing/`, removed after 10 days. Off by default.
+
+## Adaptive policy
+
+Profile configuration (every field has a sensible default):
+
+```yaml
+- id: openrouter-routing
+  name: dsh-openrouter-routing
+  config:
+    enabled: true
+    rules: [...]          # legacy shape, no migration needed
+    adaptive:
+      enabled: true
+      cache: true         # local warm-cache heuristic per prefix
+      grace: true         # slow before first token: try the next provider instead of waiting
+      breaker: true       # cooldown on TTFT, tok/s or failures
+      writeGuard: true    # warn before large cold-context resend
+      paidFallback: false # false = stop and warn after the configured list
+    sidebar: true         # panel and sidebar button
+    log: false            # opt-in JSONL, 10-day retention
+```
+
+- **Order**: `rules[].providers` is the primary source and is walked exactly as written. The catalog is never used to reorder; `orderCandidates` returns the list unchanged. For rules with explicit providers, each slug is tried with `provider.only: [slug]` and `allow_fallbacks: false`; when `mode: order` has `allowFallbacks: true`, OpenRouter's own fallback remains allowed inside each attempt.
+- **Fallback**: when a provider fails/times out/is cooling down and nothing has been emitted to the caller, the next configured provider is tried. After text, reasoning or tool arguments have been emitted there is no automatic replay; the request finishes with an error and the breaker is updated.
+- **End of list**: with all candidates exhausted and `paidFallback: false`, it stops and warns ("Paid fallback disabled"). With `paidFallback: true` it makes one final attempt using `order: [...]` + `allow_fallbacks: true` (may use a paid provider) and warns. When every candidate is cooling down it probes the first configured one instead of refusing the request.
+- **Last candidate and TTFT**: the first-token cut-off only applies when another configured candidate is available to try; the last available candidate is never cut. The budget is `2500 ms + 40 ms per 1k estimated prompt tokens` (`ttftBudgetMs` in `lib/adaptive.js`), so a ~200k-token prompt gets ~10.5 s; otherwise healthy slow-context requests would be aborted.
+- **Breaker**: `ttftMs: 2500` base (plus the context allowance above), `minTokPerSec: 15` (output ≥32 tokens), `cooldownMs: 180000`, 2 consecutive error/format failures. Fixed values in `lib/adaptive.js` (no bureaucracy); turn off with `adaptive.breaker: false`.
+- **Auto-pause**: 3 consecutive exhausted/failed requests set `safeMode` for `safeModeMs: 600000`: the `/state` field exposes it, the panel shows a banner, a warning (`auto-disabled`) is added to the session, and `llm/stream` passes through the normal OpenRouter route until the timer ends or the rules/adaptive config is edited. A successful request resets the streak.
+- **`grace: false`**: no TTFT cut-off before the first token (wait for the candidate); failures and cooldown still follow the configured list.
+- **Tests**: `node --test test\smoke.mjs test\adaptive.mjs` (fake `llm`, no network or profile writes).
+
+### Honest limitations
+
+- OpenRouter exposes no "guaranteed free cache", "current TTFT" or "warm cache" field. The `/models/{model}/endpoints` catalog has price, cache read, quantization and status/uptime, but `latency_last_30m` and `throughput_last_30m` were `null` for all 71 endpoints of the current model on 29-12-2026, and the catalog has no `input_cache_write`. TTFT/tok/s are local clock measurements; cache-warm and "large context" are local heuristics.
+- `cache: true` enables the local warm-cache heuristic (a conversation key is marked warm after `cacheReadTokens > 0` was observed) and the write-guard warning. Pinning each candidate with `only: [slug]` + `allow_fallbacks: false` is part of the adaptive policy itself (it is what stops OpenRouter from bypassing the configured order). It cannot guarantee a cache hit or warm another endpoint's cache. The second "free" candidate is simply the next slug in your list.
+- `usage.cost`/`cost_details` come from OpenRouter on the final chunk when present; without them real cost is "not reported by the API" (never a made-up zero). Estimates multiply reported tokens by the cached catalog price; when `input_cache_write` is missing, writes are estimated at the input price and flagged `cacheWriteUnknown`.
+- `sidebar: false` hides the button/panel/notice at render time; `/api/openrouter-routing/state` remains available.
+- The JSONL log is opt-in, stores no prompts or keys, and write failures never affect requests.
 
 ## Usage
 
@@ -66,13 +110,16 @@ Disable it from its plugin page, or uninstall it from the `…` menu.
 ## Tests
 
 ```powershell
-node --test test\smoke.mjs
+node --test test\smoke.mjs test\adaptive.mjs
 ```
 
 The tests use a fake `llm` service and make no network calls or profile writes.
+`test/adaptive.mjs` covers configured order, pre-content fallback, breaker,
+`paidFallback`, API-vs-estimate telemetry, write guard, JSONL rotation/cleanup
+and the defensive parser.
 
 ## Security
 
 - The API key is never copied into plugin configuration; pi-ai resolves it from the original credential reference.
-- The plugin only stores route/model/mode/providers.
+- The plugin stores only route/model/mode/providers plus `adaptive`, `sidebar` and `log`.
 - The plugin's only network calls query the public OpenRouter API to list providers for a model. Routing metadata arrives in the responses of requests DSH already makes.

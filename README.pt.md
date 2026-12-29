@@ -19,6 +19,50 @@ A interface do plugin está em inglês.
 - O plugin obtém a lista de provedores disponíveis por modelo diretamente da API pública do OpenRouter; sem rede, podes sempre escrever o slug à mão.
 - A configuração é guardada no perfil através do editor de configuração do DSH (`cordis.patch.yml`), não num ficheiro próprio.
 - Mostra o **último provedor upstream observado** por cada rota/modelo roteado (secção "Last upstream providers observed" na página), obtido dos metadados de encaminhamento do próprio OpenRouter, juntamente com a preferência enviada.
+- **Roteamento adaptativo opt-in** (`adaptive.enabled`, ligado por omissão no perfil): percorre a lista `providers` da regra pela ordem configurada, tentando o provedor seguinte apenas quando o anterior falha, fica em cooldown ou é lento **antes do primeiro token**. O catálogo nunca reordena a lista.
+- **Circuit breaker** por rota/modelo/endpoint: cooldown de 3 minutos após o pedido exceder o orçamento de primeiro token (2,5 s de base + 40 ms por cada 1k tokens estimados de prompt; ~200k tokens permite ~10,5 s), taxa de saída anormalmente baixa ou falhas repetidas de formato/tool calls.
+- **Rede de segurança de auto-suspensão**: após 3 pedidos falhados consecutivos, a interceptação adaptativa suspende-se durante 10 minutos, avisa no painel/compositor e deixa os pedidos seguirem directamente pela rota OpenRouter configurada; editar a configuração do plugin retoma de imediato.
+- **Painel na sidebar direita** (botão no rodapé da sidebar esquerda → **OpenRouter**): provedor efetivo, flag de fallback, tokens gastos, cache hit/rácio, TTFT, tok/s e custo do turno/sessão, com valores da API e estimativas locais **separados e rotulados**.
+- **Aviso de contenção de escrita**: antes de reenviar contexto grande (≥64k tokens estimados) para um candidato sem cache quente conhecida, avisa no painel/compositor para compactar, limpar ou usar rota leve em turnos curtos.
+- **Log JSONL temporário opt-in** (`log: true`): uma linha por tentativa com modelo, provedor pedido/efetivo, motivo de fallback, tokens, cache, latência, custo e generation ID; ficheiros diários em `$DSH_HOME/logs/openrouter-routing/` removidos ao fim de 10 dias. Desligado por omissão.
+
+## Política adaptativa
+
+Configuração no perfil (todos os campos têm defaults sensatos):
+
+```yaml
+- id: openrouter-routing
+  name: dsh-openrouter-routing
+  config:
+    enabled: true
+    rules: [...]          # formato legado, sem migração
+    adaptive:
+      enabled: true
+      cache: true         # heurística local de cache quente por prefixo
+      grace: true         # lentidão antes do 1.º token: tenta o próximo da lista em vez de esperar
+      breaker: true       # cooldown por TTFT, tok/s ou falhas
+      writeGuard: true    # aviso antes de reenviar contexto grande sem cache
+      paidFallback: false # false = para e avisa no fim da lista
+    sidebar: true         # painel e botão na sidebar
+    log: false            # JSONL opt-in, retenção 10 dias
+```
+
+- **Ordem**: `rules[].providers` é a fonte principal e é percorrida exactamente como está. O plugin não consulta o catálogo para reordenar; `orderCandidates` devolve a lista sem alterações. Só afecta `only/order` da regra: `mode: only` e `mode: order` com provedores explícitos tentam cada slug com `provider.only: [slug]` e `allow_fallbacks: false`; o `mode: order` com `allowFallbacks: true` continua a permitir fallback do OpenRouter dentro de cada tentativa.
+- **Fallback**: quando o primeiro candidato falha/timeout/cooldown e nada foi emitido ao utilizador, tenta o próximo da lista. Depois de emitido texto, raciocínio ou argumentos de tool não há repetição automática; o pedido termina com erro e o breaker é marcado.
+- **Fim da lista**: com todos os candidatos esgotados e `paidFallback: false`, para e avisa ("Paid fallback disabled"). Com `paidFallback: true`, faz uma tentativa final com `order: [...]` + `allow_fallbacks: true` (pode usar pago) e avisa. Quando todos os candidatos estão em cooldown, sonda o primeiro configurado em vez de recusar o pedido.
+- **Último candidato e TTFT**: o corte de primeiro token só se aplica quando há outro candidato configurado disponível para tentar; o último candidato disponível nunca é cortado. O orçamento é `2500 ms + 40 ms por 1k tokens estimados de prompt` (`ttftBudgetMs` em `lib/adaptive.js`), pelo que ~200k tokens dá ~10,5 s; caso contrário pedidos saudáveis com contexto grande seriam abortados.
+- **Breaker**: `ttftMs: 2500` base (mais o suplemento por contexto acima), `minTokPerSec: 15` (saída ≥32 tokens), `cooldownMs: 180000`, 2 falhas consecutivas de erro/formato. Valores fixos em `lib/adaptive.js` (sem burocracia); desliga-se com `adaptive.breaker: false`.
+- **Auto-suspensão**: 3 pedidos consecutivos esgotados/falhados activam `safeMode` durante `safeModeMs: 600000`: o campo `/state` expõe-no, o painel mostra um aviso, é adicionado um aviso (`auto-disabled`) à sessão e `llm/stream` deixa passar pela rota OpenRouter normal até o temporizador terminar ou as regras/adaptive serem editadas. Um pedido bem-sucedido reinicia a contagem.
+- **`grace: false`**: não corta por TTFT antes do 1.º token (espera pelo candidato); falhas e cooldown continuam a seguir a ordem da lista.
+- **Testes**: `node --test test\smoke.mjs test\adaptive.mjs` (falso `llm`, sem rede nem escrita no perfil).
+
+### Limitações honestas
+
+- O OpenRouter não expõe um campo "cache grátis garantida", "TTFT actual" nem "cache quente". O catálogo `/models/{model}/endpoints` tem preço, cache read, quantização, status/uptime, mas `latency_last_30m` e `throughput_last_30m` estiveram `null` nos 71 endpoints do modelo em 29-12-2026; não há `input_cache_write` no catálogo. TTFT/tok/s são medições locais de relógio; cache-warm e "contexto grande" são heurísticas locais.
+- `cache: true` liga a heurística local de cache quente (regista quando houve `cacheReadTokens > 0` para a mesma identidade de sessão/conversa) e o aviso de write guard. O fixar de cada candidato com `only: [slug]` + `allow_fallbacks: false` faz parte da política adaptativa (é isso que garante que a ordem da lista não é contornada pelo roteador). Não garante cache hit nem aquece caches de outro endpoint. O segundo "grátis" é simplesmente o próximo slug da tua lista.
+- `usage.cost`/`cost_details` vêm do OpenRouter no chunk final quando presentes; sem eles o custo real fica "não informado pela API" (nunca zero inventado). A estimativa usa os tokens reportados × preço do catálogo em cache; quando falta `input_cache_write`, estima escrita ao preço de input e marca `cacheWriteUnknown`.
+- `sidebar: false` esconde o botão/painel/aviso no render; a rota `/api/openrouter-routing/state` continua disponível.
+- O log JSONL é opt-in, nunca guarda prompts nem chaves e falhas de escrita não afectam pedidos.
 
 ## Como usar
 
@@ -84,6 +128,11 @@ As observações vivem apenas na memória do processo desde que o plugin arranco
 
 ## Limitações
 
+As limitações de formato e de arquitectura são as da secção anterior:
+`openai-completions` em rotas OpenRouter configuradas; DSH
+0.4.0-rc.1; catálogo público do OpenRouter. A política adaptativa não
+altera essas restrições.
+
 - Só se aplica a modelos com protocolo `openai-completions` em rotas cujo `baseURL` seja `openrouter.ai` (ou subdomínios) ou cuja rota se chame `openrouter`.
 - Só afeta modelos **já configurados** numa rota OpenRouter do DSH. Adicionar modelos novos continua a ser feito em **Definições → Modelos**.
 - Não expõe quantizações, `service_tier` nem proxy de compressão. Para o objetivo pedido — escolher o provedor upstream por modelo — usa apenas `only`/`order` e `allow_fallbacks`.
@@ -110,14 +159,18 @@ Para desativar sem remover: **Plug-ins → OpenRouter routing → Desativar comp
 ## Testes
 
 ```powershell
-node --test test\smoke.mjs
+node --test test\smoke.mjs test\adaptive.mjs
 ```
 
 Os testes usam um `llm` falso e não fazem chamadas de rede nem alteram o perfil.
+`test/adaptive.mjs` cobre ordem configurada, fallback pré-conteúdo, breaker,
+`paidFallback`, telemetria API vs estimativa, write guard, rotação/limpeza do
+log JSONL e parser defensivo.
 
 ## Segurança e privacidade
 
 - A chave da API nunca é copiada para a configuração do plugin; é resolvida pelo adapter pi-ai a partir da referência original.
-- A configuração do plugin guarda apenas rota/modelo/modo/provedores.
+- A configuração do plugin guarda apenas rota/modelo/modo/provedores, `adaptive`,
+  `sidebar` e `log`.
 - A única chamada de rede do próprio plugin é a consulta à API pública do OpenRouter (`/api/v1/models/{modelo}/endpoints` e `/api/v1/providers`) para listar provedores. Os metadados de encaminhamento chegam na resposta dos pedidos que o DSH já faz.
 - A interface usa apenas tokens de tema do DSH e não carrega pacotes de UI do Harness.

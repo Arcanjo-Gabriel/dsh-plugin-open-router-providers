@@ -62,8 +62,9 @@ try {
   ].join('\n'))
   // Copy the entry point into the stub tree so Node resolves its bare imports
   // from our stub node_modules, while keeping the real plugin file untouched.
-  const { copyFileSync } = await import('node:fs')
+  const { copyFileSync, cpSync } = await import('node:fs')
   copyFileSync(join(pluginDir, 'index.js'), join(stubs, 'index.js'))
+  cpSync(join(pluginDir, 'lib'), join(stubs, 'lib'), { recursive: true })
   const plugin = await import(pathToFileURL(join(stubs, 'index.js')).href)
   const { Config } = plugin
 
@@ -71,6 +72,9 @@ try {
     return {
       enabled: { get: () => enabled },
       rules: { get: () => rules },
+      adaptive: { enabled: false, cache: false, grace: false, breaker: false, writeGuard: false, paidFallback: false },
+      sidebar: true,
+      log: false,
     }
   }
 

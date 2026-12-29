@@ -13,17 +13,129 @@
  */
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import z from '@deepseek-ai/schemastery'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import {
+  FALLBACK_SLUG,
+  HIDDEN_PREFIX,
+  LIMITS,
+  createBreaker,
+  estimatePromptTokens,
+  failureKindFromFinish,
+  hiddenRouteFor,
+  isVisibleContentChunk,
+  orderCandidates,
+  parseHiddenRoute,
+  conversationFingerprint,
+  readAdaptive,
+  slowReason,
+  ttftBudgetMs,
+} from './lib/adaptive.js'
+import {
+  actualCostUsd,
+  cacheHitRatio,
+  computeTokPerSec,
+  estimateCostUsd,
+  normalizeEndpoint,
+  tokensFromDshUsage,
+  tokensFromRawUsage,
+} from './lib/telemetry.js'
+import { createJsonlLog } from './lib/log.js'
 
 export const name = 'openrouter-routing'
 export const inject = ['llm']
 
-const HIDDEN_PREFIX = 'openrouter-routing::'
 const STATE_PATH = '/api/openrouter-routing/state'
 const PROVIDERS_PATH = '/api/openrouter-routing/providers'
 const OPENROUTER_API = 'https://openrouter.ai/api/v1'
 const PROVIDER_CACHE_MS = 10 * 60 * 1000
 const MAX_BODY_BYTES = 256 * 1024
 const MAX_OBSERVATIONS = 50
+const MAX_TELEMETRY = 200
+const MAX_SESSIONS = 50
+const MAX_TURNS_PER_SESSION = 50
+const CACHE_WARM_WINDOW_MS = 60 * 60 * 1000
+
+// Per-attempt observation sink. pi-ai invokes the wrapped provider's
+// onProviderStreamEvent/onResponse synchronously inside the stream call, so
+// the async context of the next() pull is the correct attempt.
+const attemptStorage = new AsyncLocalStorage()
+
+function providerFromMetadata(metadata) {
+  const available = Array.isArray(metadata?.endpoints?.available) ? metadata.endpoints.available : []
+  const selected = available.find((entry) =>
+    entry !== null && typeof entry === 'object' && entry.selected === true)
+  const attempts = Array.isArray(metadata?.attempts)
+    ? metadata.attempts.filter((entry) =>
+      entry !== null && typeof entry === 'object' && typeof entry.provider === 'string')
+    : []
+  const succeeded = [...attempts].reverse().find((entry) => entry.status === 200)
+  const provider = (typeof selected?.provider === 'string' && selected.provider.length > 0
+    ? selected.provider
+    : undefined)
+    ?? (typeof succeeded?.provider === 'string' && succeeded.provider.length > 0
+      ? succeeded.provider
+      : undefined)
+  return { selected, attempts, provider }
+}
+
+function headerValue(response, name) {
+  const headers = response?.headers
+  if (headers === null || headers === undefined) return undefined
+  try {
+    if (typeof headers.get === 'function') {
+      const value = headers.get(name)
+      return typeof value === 'string' && value.length > 0 ? value : undefined
+    }
+    if (typeof headers === 'object') {
+      const lower = name.toLowerCase()
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() !== lower) continue
+        const value = headers[key]
+        return typeof value === 'string' && value.length > 0 ? value : undefined
+      }
+    }
+  } catch {
+    // Defensive: header access must never break a call.
+  }
+  return undefined
+}
+
+function emptyTotals() {
+  return {
+    attempts: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    actualUsd: 0,
+    actualMissing: 0,
+    estimatedUsd: 0,
+    estimatedMissing: 0,
+    lastAt: 0,
+  }
+}
+
+function addTotals(totals, record) {
+  totals.attempts += 1
+  totals.inputTokens += record.tokens?.inputTokens ?? 0
+  totals.outputTokens += record.tokens?.outputTokens ?? 0
+  totals.cacheReadTokens += record.tokens?.cacheReadTokens ?? 0
+  totals.cacheWriteTokens += record.tokens?.cacheWriteTokens ?? 0
+  if (record.costActualUsd === null || record.costActualUsd === undefined) totals.actualMissing += 1
+  else totals.actualUsd += record.costActualUsd
+  if (record.costEstimateUsd === null || record.costEstimateUsd === undefined) totals.estimatedMissing += 1
+  else totals.estimatedUsd += record.costEstimateUsd
+  totals.lastAt = record.at
+}
+
+const adaptiveSchema = z.object({
+  enabled: z.boolean().default(true),
+  cache: z.boolean().default(true),
+  grace: z.boolean().default(true),
+  breaker: z.boolean().default(true),
+  writeGuard: z.boolean().default(true),
+  paidFallback: z.boolean().default(false),
+})
 
 const ruleSchema = z.object({
   route: z.string(),
@@ -36,6 +148,16 @@ const ruleSchema = z.object({
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
   rules: z.array(ruleSchema).default([]).volatile(),
+  adaptive: adaptiveSchema.default({
+    enabled: true,
+    cache: true,
+    grace: true,
+    breaker: true,
+    writeGuard: true,
+    paidFallback: false,
+  }),
+  sidebar: z.boolean().default(true).volatile(),
+  log: z.boolean().default(false),
 })
 
 function messageOf(error) {
@@ -107,7 +229,10 @@ function normalizeRules(input, strict = true) {
 function readSettings(config) {
   const enabled = readField(config?.enabled, true) !== false
   const raw = readField(config?.rules, [])
-  return { enabled, rules: normalizeRules(raw, false) }
+  const adaptive = readAdaptive(readField(config?.adaptive, undefined))
+  const sidebar = readField(config?.sidebar, true) !== false
+  const log = readField(config?.log, false) === true
+  return { enabled, rules: normalizeRules(raw, false), adaptive, sidebar, log }
 }
 
 function escapeRegExp(text) {
@@ -227,42 +352,67 @@ function computeHiddenProfiles(ctx, config, ownAdapter, onProviderEvent) {
         const rule = findRule(settings.rules, route, model.id)
         const routing = routingFromRule(rule)
         if (routing === undefined) continue
-        selected.push({ model, routing })
+        selected.push({ model, routing, rule })
       }
       if (selected.length === 0) continue
 
-      const hiddenRoute = HIDDEN_PREFIX + route
-      const hiddenModels = selected.map(({ model, routing }) => ({
-        ...model,
-        provider: hiddenRoute,
-        compat: { ...(model.compat ?? {}), openRouterRouting: routing },
-      }))
-
       const baseProvider = piProvider
-      const nextProvider = {
-        id: hiddenRoute,
-        name: profile.displayName ?? route,
-        ...(baseProvider.baseUrl === undefined ? {} : { baseUrl: baseProvider.baseUrl }),
-        auth: baseProvider.auth,
-        getModels: () => hiddenModels,
-        stream: (model, context, options) => baseProvider.stream(model, context, observeOptions(onProviderEvent, model, options)),
-        streamSimple: (model, context, options) => baseProvider.streamSimple(model, context, observeOptions(onProviderEvent, model, options)),
+      const addHiddenRoute = (hiddenRoute, entries) => {
+        const hiddenModels = entries.map(({ model, routing }) => ({
+          ...model,
+          provider: hiddenRoute,
+          compat: { ...(model.compat ?? {}), openRouterRouting: routing },
+        }))
+        const nextProvider = {
+          id: hiddenRoute,
+          name: profile.displayName ?? route,
+          ...(baseProvider.baseUrl === undefined ? {} : { baseUrl: baseProvider.baseUrl }),
+          auth: baseProvider.auth,
+          getModels: () => hiddenModels,
+          stream: (model, context, options) => baseProvider.stream(model, context, observeOptions(onProviderEvent, model, options)),
+          streamSimple: (model, context, options) => baseProvider.streamSimple(model, context, observeOptions(onProviderEvent, model, options)),
+        }
+        const keep = new Set(hiddenModels.map((model) => model.id))
+        const configuredMaxTokens = new Map()
+        for (const [id, cap] of profile.configuredMaxTokens ?? []) {
+          if (keep.has(id)) configuredMaxTokens.set(id, cap)
+        }
+        const { catalogError: _inheritedCatalogError, ...rest } = profile
+        hidden.set(hiddenRoute, {
+          ...rest,
+          provider: hiddenRoute,
+          displayName: profile.displayName ?? route,
+          piProvider: nextProvider,
+          modelErrors: new Map(),
+          configuredMaxTokens,
+        })
       }
 
-      const keep = new Set(hiddenModels.map((model) => model.id))
-      const configuredMaxTokens = new Map()
-      for (const [id, cap] of profile.configuredMaxTokens ?? []) {
-        if (keep.has(id)) configuredMaxTokens.set(id, cap)
+      // Static legacy route: keeps the historical only/order behaviour.
+      addHiddenRoute(HIDDEN_PREFIX + route, selected)
+
+      if (settings.adaptive.enabled) {
+        // One strictly pinned route per configured provider slug, preserving
+        // the user's list; the catalog is never used to reorder this list.
+        for (const slug of uniqueStrings(selected.flatMap(({ rule }) => rule?.providers ?? []))) {
+          const pinned = selected
+            .filter(({ rule }) => rule?.providers?.includes(slug))
+            .map(({ model }) => ({
+              model,
+              routing: { only: [slug], allow_fallbacks: false },
+            }))
+          if (pinned.length > 0) addHiddenRoute(hiddenRouteFor(route, slug), pinned)
+        }
+        if (settings.adaptive.paidFallback) {
+          const fallback = selected
+            .filter(({ rule }) => rule?.providers?.length > 0)
+            .map(({ model, rule }) => ({
+              model,
+              routing: { order: [...rule.providers], allow_fallbacks: true },
+            }))
+          if (fallback.length > 0) addHiddenRoute(hiddenRouteFor(route, FALLBACK_SLUG), fallback)
+        }
       }
-      const { catalogError: _inheritedCatalogError, ...rest } = profile
-      hidden.set(hiddenRoute, {
-        ...rest,
-        provider: hiddenRoute,
-        displayName: profile.displayName ?? route,
-        piProvider: nextProvider,
-        modelErrors: new Map(),
-        configuredMaxTokens,
-      })
     }
   }
   return hidden
@@ -273,17 +423,27 @@ function computeHiddenProfiles(ctx, config, ownAdapter, onProviderEvent) {
  * The caller's own observer, if any, keeps receiving every chunk unchanged.
  */
 function observeOptions(onProviderEvent, model, options) {
-  if (typeof onProviderEvent !== 'function') return options
+  if (typeof onProviderEvent !== 'function' && typeof options?.onResponse !== 'function') return options
   const original = options?.onProviderStreamEvent
+  const originalResponse = options?.onResponse
   return {
     ...(options ?? {}),
     onProviderStreamEvent: async (chunk, providerModel) => {
       try {
-        onProviderEvent(model, chunk)
+        onProviderEvent(model, chunk, 'chunk')
       } catch {
         // Observation must never break a model call.
       }
       if (typeof original === 'function') return original(chunk, providerModel)
+      return undefined
+    },
+    onResponse: (response, providerModel) => {
+      try {
+        onProviderEvent(model, response, 'response')
+      } catch {
+        // Observation must never break a model call.
+      }
+      if (typeof originalResponse === 'function') return originalResponse(response, providerModel)
       return undefined
     },
   }
@@ -420,6 +580,12 @@ async function fetchProvidersForModel(model) {
       name,
       provider: providerName,
       ...(baseSlug === undefined ? {} : { baseSlug }),
+      ...(endpoint.pricing !== null && typeof endpoint.pricing === 'object' ? { pricing: endpoint.pricing } : {}),
+      ...(typeof endpoint.quantization === 'string' ? { quantization: endpoint.quantization } : {}),
+      ...(typeof endpoint.service_tier === 'string' ? { serviceTier: endpoint.service_tier } : {}),
+      ...(Number.isFinite(endpoint.uptime_last_5m) ? { uptimeLast5m: endpoint.uptime_last_5m } : {}),
+      ...(Number.isFinite(endpoint.uptime_last_30m) ? { uptimeLast30m: endpoint.uptime_last_30m } : {}),
+      ...(Number.isFinite(endpoint.status) ? { status: endpoint.status } : {}),
     })
   }
   return [...seen.values()].sort((left, right) =>
@@ -436,41 +602,139 @@ export function apply(ctx, config) {
   let hiddenKey = ''
   let updatingRoutes = false
   const providerCache = new Map()
-  // Latest OpenRouter routing report per original route + model, most
-  // recently updated last. Purely in-memory: a restart starts empty.
+  const catalogInflight = new Map()
   const observations = new Map()
+  const breaker = createBreaker()
+  const jsonl = createJsonlLog({ logger: ctx.logger })
+  if (readSettings(config).log) jsonl.prune()
+  // Policy-level safety net: repeated whole-request failures pause adaptive
+  // interception so the user's configured OpenRouter route keeps working.
+  let failureStreak = 0
+  let safeMode = null
+  let lastPolicyKey = ''
+  // Warm-cache heuristic keyed by route/model/slug/prefix fingerprint.
+  const cacheState = new Map()
+  // Per-session telemetry, bounded in memory.
+  const sessions = new Map()
+  const MAX_CACHE_STATE = 500
+  const MAX_REQUESTS_PER_SESSION = 200
 
-  /** Read the upstream provider from one raw OpenRouter stream chunk. */
-  const observeProvider = (model, chunk) => {
-    if (chunk === null || typeof chunk !== 'object') return
-    const metadata = chunk.openrouter_metadata !== null && typeof chunk.openrouter_metadata === 'object'
-      ? chunk.openrouter_metadata
-      : undefined
-    const available = Array.isArray(metadata?.endpoints?.available) ? metadata.endpoints.available : []
-    const selected = available.find((entry) =>
-      entry !== null && typeof entry === 'object' && entry.selected === true)
-    const attempts = Array.isArray(metadata?.attempts)
-      ? metadata.attempts.filter((entry) =>
-        entry !== null && typeof entry === 'object' && typeof entry.provider === 'string')
-      : []
-    const succeededAttempt = [...attempts].reverse().find((entry) => entry.status === 200)
-    const chunkProvider = typeof chunk.provider === 'string' && chunk.provider.length > 0
-      ? chunk.provider
-      : undefined
-    const metadataProvider = (typeof selected?.provider === 'string' && selected.provider.length > 0
-      ? selected.provider
-      : undefined)
-      ?? (typeof succeededAttempt?.provider === 'string' && succeededAttempt.provider.length > 0
-        ? succeededAttempt.provider
-        : undefined)
-    const provider = metadataProvider ?? chunkProvider
-    if (provider === undefined && metadata === undefined) return
+  const catalogFor = (model) => providerCache.get(model)
 
-    const hiddenRoute = typeof model?.provider === 'string' ? model.provider : ''
-    if (!hiddenRoute.startsWith(HIDDEN_PREFIX)) return
-    const route = hiddenRoute.slice(HIDDEN_PREFIX.length)
+  const ensureCatalog = (model) => {
+    if (typeof model !== 'string' || !model.includes('/') || model.includes('*')) return Promise.resolve(undefined)
+    const cached = providerCache.get(model)
+    if (cached !== undefined && Date.now() - cached.at < PROVIDER_CACHE_MS) return Promise.resolve(cached)
+    const inflight = catalogInflight.get(model)
+    if (inflight !== undefined) return inflight
+    const promise = fetchProvidersForModel(model).then((providers) => {
+      if (providerCache.size >= 50) {
+        const oldest = providerCache.keys().next().value
+        if (oldest !== undefined) providerCache.delete(oldest)
+      }
+      const entry = { at: Date.now(), providers }
+      providerCache.set(model, entry)
+      return entry
+    }).catch(() => cached).finally(() => { catalogInflight.delete(model) })
+    catalogInflight.set(model, promise)
+    return promise
+  }
+
+  const sessionKey = (sessionId) => (typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : '__anonymous__')
+
+  const getSession = (sessionId) => {
+    const key = sessionKey(sessionId)
+    let state = sessions.get(key)
+    if (state === undefined) {
+      state = {
+        id: key,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        session: emptyTotals(),
+        turn: emptyTotals(),
+        previousTurn: null,
+        last: null,
+        requests: [],
+        warnings: [],
+      }
+      sessions.set(key, state)
+      while (sessions.size > MAX_SESSIONS) {
+        const oldest = sessions.keys().next().value
+        if (oldest === undefined) break
+        sessions.delete(oldest)
+      }
+    }
+    return state
+  }
+
+  const addWarning = (sessionId, warning) => {
+    const state = getSession(sessionId)
+    const entry = { at: Date.now(), ...warning }
+    state.warnings.unshift(entry)
+    if (state.warnings.length > 20) state.warnings.length = 20
+    state.updatedAt = entry.at
+    return entry
+  }
+
+  const policyKeyOf = (settings) => JSON.stringify({
+    rules: settings.rules,
+    adaptive: settings.adaptive,
+  })
+
+  const notePolicySuccess = () => { failureStreak = 0 }
+
+  const notePolicyFailure = (sessionId, reason) => {
+    failureStreak += 1
+    if (failureStreak < LIMITS.autoDisableAfter) return
+    const now = Date.now()
+    failureStreak = 0
+    safeMode = {
+      at: now,
+      until: now + LIMITS.safeModeMs,
+      reason: String(reason || 'all configured providers failed').slice(0, 200),
+    }
+    addWarning(sessionId, {
+      kind: 'auto-disabled',
+      message: `OpenRouter adaptive routing paused for ${Math.ceil(LIMITS.safeModeMs / 60000)} min after ${LIMITS.autoDisableAfter} consecutive failed requests (${safeMode.reason}). Requests now use the OpenRouter route directly; check the credential/model/providers or edit the plugin configuration to resume earlier.`,
+    })
+  }
+
+  /** Read upstream provider, router metadata, headers and usage from raw OpenRouter payloads. */
+  const observeProvider = (model, payload, kind) => {
+    if (payload === null || typeof payload !== 'object') return
+    const parsed = parseHiddenRoute(typeof model?.provider === 'string' ? model.provider : '')
+    if (parsed === undefined) return
+    const route = parsed.route
     const modelId = typeof model?.id === 'string' ? model.id : ''
     if (modelId.length === 0) return
+    const active = attemptStorage.getStore()
+
+    if (kind === 'response') {
+      if (active !== undefined) {
+        const generationId = headerValue(payload, 'x-generation-id')
+        if (generationId !== undefined) active.generationId = generationId
+        if (Number.isFinite(payload.status)) active.httpStatus = payload.status
+      }
+      return
+    }
+
+    const metadata = payload.openrouter_metadata !== null && typeof payload.openrouter_metadata === 'object'
+      ? payload.openrouter_metadata : undefined
+    if (active !== undefined) {
+      if (metadata !== undefined) active.metadata = metadata
+      if (payload.usage !== null && typeof payload.usage === 'object') active.rawUsage = payload.usage
+      if (active.generationId === undefined && typeof payload.id === 'string' && payload.id.length > 0) {
+        active.generationId = payload.id
+      }
+      const { provider: metaProvider } = providerFromMetadata(metadata)
+      if (metaProvider !== undefined) active.provider = metaProvider
+      else if (typeof payload.provider === 'string' && payload.provider.length > 0) active.provider = payload.provider
+    }
+
+    const { selected, attempts, provider: metadataProvider } = providerFromMetadata(metadata)
+    const chunkProvider = typeof payload.provider === 'string' && payload.provider.length > 0 ? payload.provider : undefined
+    const provider = metadataProvider ?? chunkProvider
+    if (provider === undefined && metadata === undefined) return
 
     const key = `${route}\u0000${modelId}`
     const previous = observations.get(key) ?? { route, model: modelId }
@@ -482,6 +746,7 @@ export function apply(ctx, config) {
       if (typeof metadata.summary === 'string' && metadata.summary.length > 0) next.summary = metadata.summary
       if (typeof metadata.region === 'string' && metadata.region.length > 0) next.region = metadata.region
       if (typeof metadata.strategy === 'string' && metadata.strategy.length > 0) next.strategy = metadata.strategy
+      if (typeof metadata.is_byok === 'boolean') next.isByok = metadata.is_byok
       if (attempts.length > 0) {
         next.attemptCount = attempts.length
         next.attempts = attempts.slice(-10).map((entry) => ({
@@ -496,6 +761,7 @@ export function apply(ctx, config) {
     if (metadataProvider !== undefined) next.source = 'metadata'
     else if (chunkProvider !== undefined) next.source = 'chunk'
     else if (next.source === undefined) next.source = 'metadata'
+    if (parsed.slug !== undefined) next.endpointSlug = parsed.slug
     next.observedAt = Date.now()
 
     observations.delete(key)
@@ -511,8 +777,9 @@ export function apply(ctx, config) {
   const compute = () => computeHiddenProfiles(ctx, config, ownAdapter, observeProvider)
 
   const sourceFor = (hiddenRoute) => {
-    if (typeof hiddenRoute !== 'string' || !hiddenRoute.startsWith(HIDDEN_PREFIX)) return undefined
-    const original = hiddenRoute.slice(HIDDEN_PREFIX.length)
+    const parsed = parseHiddenRoute(typeof hiddenRoute === 'string' ? hiddenRoute : '')
+    if (parsed === undefined) return undefined
+    const original = parsed.route
     const all = sources()
     return all.find((source) => source.profiles.has(original)) ?? all[0]
   }
@@ -615,6 +882,534 @@ export function apply(ctx, config) {
     updateRoutes()
   })
 
+  const recordAttempt = (settings, info, attempt, outcome, extra = {}) => {
+    const now = Date.now()
+    const tokens = tokensFromDshUsage(attempt.dshUsage) ?? tokensFromRawUsage(attempt.rawUsage)
+    const ttftMs = attempt.firstContentAt !== null && attempt.firstContentAt !== undefined
+      ? attempt.firstContentAt - attempt.startedAt : null
+    const latencyMs = (attempt.endedAt ?? now) - attempt.startedAt
+    const tokPerSec = computeTokPerSec(tokens, attempt.startedAt, attempt.firstContentAt, attempt.endedAt ?? now)
+    const actual = actualCostUsd(attempt.rawUsage)
+    let estimated = null
+    const catalog = catalogFor(info.model)
+    if (catalog !== undefined && tokens !== null && info.kind !== 'paid-fallback') {
+      const entry = Array.isArray(catalog.providers)
+        ? catalog.providers.find((provider) => provider !== null && provider.slug === info.slug)
+        : undefined
+      if (entry !== undefined) {
+        const endpoint = normalizeEndpoint(entry)
+        estimated = estimateCostUsd(tokens, {
+          prompt: endpoint.prompt,
+          completion: endpoint.completion,
+          cacheRead: endpoint.cacheRead,
+          cacheWrite: endpoint.cacheWrite,
+        })
+      }
+    }
+    const metadata = attempt.metadata !== null && typeof attempt.metadata === 'object' ? attempt.metadata : null
+    const metaAttempts = Array.isArray(metadata?.attempts) ? metadata.attempts : []
+    const openrouterFallback = (Number.isFinite(metadata?.attempt) && metadata.attempt > 1)
+      || metaAttempts.some((entry) => entry !== null && typeof entry === 'object' && entry.status !== 200)
+    const record = {
+      at: now,
+      sessionId: typeof info.sessionId === 'string' ? info.sessionId : null,
+      route: info.route,
+      model: info.model,
+      requestedProvider: info.kind === 'paid-fallback' ? 'openrouter-fallback' : info.slug,
+      attemptProvider: info.slug,
+      effectiveProvider: attempt.provider ?? null,
+      effectiveProviderSource: attempt.provider !== undefined ? 'api' : 'missing',
+      kind: info.kind,
+      attemptIndex: info.attemptIndex,
+      fallback: info.attemptIndex > 0 || info.kind === 'paid-fallback' || openrouterFallback,
+      fallbackReason: info.fallbackReason ?? null,
+      status: outcome,
+      finishKind: extra.finishKind ?? attempt.finishKind ?? null,
+      error: extra.error ?? attempt.error ?? null,
+      tokens,
+      cacheHitRatio: cacheHitRatio(tokens),
+      cacheWarm: info.cacheWarm === true,
+      ttftMs,
+      tokPerSec,
+      latencyMs,
+      costActualUsd: actual === null ? null : actual.usd,
+      costActualSource: actual === null ? null : actual.source,
+      costEstimateUsd: estimated === null ? null : estimated.usd,
+      costEstimateSource: estimated === null ? null : estimated.source,
+      costBreakdown: estimated === null ? null : estimated.breakdown,
+      cacheWriteUnknown: estimated === null ? null : estimated.cacheWriteUnknown,
+      generationId: attempt.generationId ?? null,
+      breakerReason: extra.breakerReason ?? null,
+      metadata: metadata === null ? null : {
+        attempt: metadata.attempt,
+        summary: metadata.summary,
+        strategy: metadata.strategy,
+        region: metadata.region,
+        attempts: metaAttempts.slice(-10),
+      },
+    }
+    const state = getSession(info.sessionId)
+    addTotals(state.session, record)
+    addTotals(state.turn, record)
+    state.last = record
+    state.updatedAt = now
+    state.requests.push(record)
+    if (state.requests.length > MAX_REQUESTS_PER_SESSION) {
+      state.requests.splice(0, state.requests.length - MAX_REQUESTS_PER_SESSION)
+    }
+    if (settings.log) {
+      jsonl.append({
+        ts: new Date(now).toISOString(),
+        session: record.sessionId,
+        model: record.model,
+        route: record.route,
+        requested: record.requestedProvider,
+        effective: record.effectiveProvider,
+        fallback: record.fallback,
+        fallbackReason: record.fallbackReason,
+        status: record.status,
+        finish: record.finishKind,
+        attempt: record.attemptIndex,
+        tokens: record.tokens,
+        cacheHitRatio: record.cacheHitRatio,
+        ttftMs: record.ttftMs,
+        tokPerSec: record.tokPerSec,
+        latencyMs: record.latencyMs,
+        costActualUsd: record.costActualUsd,
+        costEstimateUsd: record.costEstimateUsd,
+        generationId: record.generationId,
+        error: record.error,
+      })
+    }
+    return record
+  }
+
+  /**
+   * Run one pinned (or paid-fallback) attempt. Buffers chunks until the first
+   * visible content so fallback never duplicates already-emitted output. The
+   * caller inspects `attempt.outcome` and `attempt.committed`.
+   */
+  async function* runAttempt(options, provider, modelId, slug, info, attempt) {
+    const settings = info.settings
+    const hiddenRoute = slug === FALLBACK_SLUG ? hiddenRouteFor(provider, FALLBACK_SLUG) : hiddenRouteFor(provider, slug)
+    const profiles = compute()
+    const profile = profiles.get(hiddenRoute)
+    if (profile === undefined) {
+      attempt.outcome = 'error'
+      attempt.error = 'no internal route for the selected provider'
+      attempt.committed = false
+      return
+    }
+    const models = profile.piProvider.getModels()
+    if (!Array.isArray(models) || !models.some((model) => model.id === modelId)) {
+      attempt.outcome = 'error'
+      attempt.error = 'model is not configured on this provider route'
+      attempt.committed = false
+      return
+    }
+    const abort = new AbortController()
+    const signals = [abort.signal]
+    if (options.signal !== undefined) signals.push(options.signal)
+    const signal = signals.length > 1 && typeof AbortSignal.any === 'function' ? AbortSignal.any(signals) : abort.signal
+    const nextOptions = { ...options, provider: hiddenRoute, signal }
+    let iterator
+    try {
+      iterator = ctx.llm.stream(nextOptions)[Symbol.asyncIterator]()
+    } catch (error) {
+      attempt.outcome = 'error'
+      attempt.error = messageOf(error)
+      attempt.committed = false
+      attempt.endedAt = Date.now()
+      return
+    }
+    const buffered = []
+    let finished = false
+    const ttftLimitMs = Number.isFinite(info.ttftLimitMs) ? info.ttftLimitMs : LIMITS.ttftMs
+    try {
+      while (true) {
+        const result = await attemptStorage.run(attempt, () => iterator.next())
+        if (result.done) break
+        const chunk = result.value
+        if (chunk === null || typeof chunk !== 'object') continue
+        if (chunk.type === 'usage' && chunk.usage !== undefined) attempt.dshUsage = chunk.usage
+
+        if (chunk.type === 'finish') {
+          finished = true
+          const reason = chunk.reason ?? {}
+          if (!attempt.committed) {
+            attempt.finishKind = reason.kind ?? null
+            attempt.finishFailure = reason.failure ?? null
+            if (reason.kind === 'error' || reason.kind === 'aborted') {
+              attempt.outcome = reason.kind
+              attempt.error = reason.failure?.message ?? reason.kind
+            } else {
+              attempt.outcome = 'empty'
+              attempt.error = 'response completed without visible content'
+            }
+            return
+          }
+          attempt.finishKind = reason.kind ?? null
+          attempt.finishFailure = reason.failure ?? null
+          if (reason.kind === 'error' || reason.kind === 'aborted') {
+            attempt.outcome = reason.kind
+            attempt.error = reason.failure?.message ?? reason.kind
+          } else {
+            attempt.outcome = 'ok'
+          }
+          attempt.terminalYielded = true
+          yield chunk
+          return
+        }
+
+        if (!attempt.committed) {
+          buffered.push(chunk)
+          if (isVisibleContentChunk(chunk)) {
+            const ttft = Date.now() - attempt.startedAt
+            if (info.allowTtftCutoff === true && ttft > ttftLimitMs) {
+              attempt.outcome = 'slow-ttft'
+              attempt.error = `first token after ${ttft}ms exceeds ${ttftLimitMs}ms`
+              return
+            }
+            attempt.firstContentAt = Date.now()
+            attempt.committed = true
+            for (const held of buffered) yield held
+            buffered.length = 0
+          }
+          continue
+        }
+        yield chunk
+      }
+    } catch (error) {
+      attempt.outcome = 'error'
+      attempt.error = messageOf(error)
+    } finally {
+      attempt.endedAt = Date.now()
+      if (!finished && iterator !== undefined) {
+        try { abort.abort() } catch { /* ignore */ }
+        try {
+          const close = iterator.return?.bind(iterator)
+          if (close !== undefined) await close()
+        } catch { /* ignore */ }
+      }
+    }
+    if (attempt.outcome === undefined) {
+      attempt.outcome = 'error'
+      attempt.error = attempt.committed
+        ? 'stream ended without a terminal event'
+        : 'stream ended without a terminal event or visible content'
+    }
+  }
+
+  /** Adaptive multi-candidate path: user order, sequential, fallback only pre-content. */
+  async function* adaptiveStream(options, provider, modelId, rule, settings) {
+    const candidates = orderCandidates(rule.providers, undefined, settings.adaptive.grace)
+    const fingerprint = conversationFingerprint(options.messages)
+    const estimatedPrompt = estimatePromptTokens(options)
+    const ttftLimitMs = ttftBudgetMs(estimatedPrompt)
+    const sessionId = typeof options.sessionId === 'string' ? options.sessionId : undefined
+    const cacheIdentity = sessionId ?? fingerprint
+    const cacheKeyFor = (slug) => `${provider}\u0000${modelId}\u0000${slug}\u0000${cacheIdentity}`
+    const baseReason = rule.allowFallbacks === true ? 'rule-allows-openrouter-fallbacks' : null
+    let lastError = ''
+    let attempted = 0
+    let writeWarned = false
+    const allCooling = candidates.length > 0 && candidates.every((candidate) =>
+      settings.adaptive.breaker
+      && breaker.isCooling(`${provider}\u0000${modelId}\u0000${candidate}`, Date.now()))
+
+    const cacheWarmFor = (slug) => {
+      if (!settings.adaptive.cache) return false
+      const entry = cacheState.get(cacheKeyFor(slug))
+      return entry !== undefined && Date.now() - entry.at < CACHE_WARM_WINDOW_MS
+    }
+
+    const warnWriteGuard = (nextSlug) => {
+      if (!settings.adaptive.writeGuard || writeWarned) return
+      if (estimatedPrompt < LIMITS.largeContextTokens) return
+      if (cacheWarmFor(nextSlug)) return
+      writeWarned = true
+      addWarning(sessionId, {
+        kind: 'write-guard',
+        message: `Large context (~${estimatedPrompt} est. tokens) has no confirmed warm cache on ${nextSlug}; the resend may pay full write cost. Consider compacting/clearing history or using a lighter route for short turns.`,
+        route: provider, model: modelId, provider: nextSlug, estimatedPromptTokens: estimatedPrompt,
+        beforeResend: true,
+      })
+    }
+
+    for (let index = 0; index < candidates.length; index += 1) {
+      const slug = candidates[index]
+      if (options.signal?.aborted) {
+        yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'request aborted by caller', code: 'ABORTED' } } }
+        return
+      }
+      const key = `${provider}\u0000${modelId}\u0000${slug}`
+      // If every configured candidate is cooling down, probe the first one
+      // instead of refusing the request; this avoids a dead-end state.
+      const cooling = settings.adaptive.breaker && breaker.isCooling(key, Date.now())
+      if (cooling && !(allCooling && index === 0)) {
+        const remaining = breaker.cooldownRemaining(key, Date.now())
+        lastError = `provider ${slug} is cooling down (${Math.ceil(remaining / 1000)}s left)`
+        continue
+      }
+      const nextSlug = candidates.slice(index + 1).find((candidate) =>
+        !(settings.adaptive.breaker && breaker.isCooling(`${provider}\u0000${modelId}\u0000${candidate}`, Date.now())))
+      // Never cut the last available candidate: fallback needs somewhere to go.
+      const allowTtftCutoff = settings.adaptive.grace && nextSlug !== undefined
+      const cacheWarm = cacheWarmFor(slug)
+      const info = {
+        route: provider,
+        model: modelId,
+        slug,
+        kind: 'candidate',
+        attemptIndex: attempted,
+        sessionId,
+        settings,
+        cacheWarm,
+        ttftLimitMs,
+        allowTtftCutoff,
+        fallbackReason: attempted > 0
+          ? `previous-provider-failed:${lastError.slice(0, 140)}`
+          : (cooling ? 'cooldown-probe' : baseReason),
+      }
+      const now = Date.now()
+      const attempt = {
+        startedAt: now,
+        endedAt: null,
+        firstContentAt: null,
+        committed: false,
+        outcome: undefined,
+        error: undefined,
+        provider: undefined,
+        rawUsage: null,
+        dshUsage: undefined,
+        metadata: undefined,
+        generationId: undefined,
+        httpStatus: undefined,
+        finishKind: null,
+        finishFailure: null,
+        terminalYielded: false,
+      }
+      attempted += 1
+      const cacheKey = cacheKeyFor(slug)
+
+      if (attempted > 1) warnWriteGuard(slug)
+      for await (const chunk of runAttempt(options, provider, modelId, slug, info, attempt)) {
+        yield chunk
+      }
+      const outcome = attempt.outcome ?? 'error'
+
+      if (attempt.committed) {
+        if (outcome === 'ok') {
+          const tokens = tokensFromDshUsage(attempt.dshUsage) ?? tokensFromRawUsage(attempt.rawUsage)
+          const ttftMs = attempt.firstContentAt !== null ? attempt.firstContentAt - attempt.startedAt : null
+          const tokPerSec = computeTokPerSec(tokens, attempt.startedAt, attempt.firstContentAt, attempt.endedAt)
+          const slow = slowReason({ ttftMs, tokPerSec, outputTokens: tokens?.outputTokens }, ttftLimitMs)
+          let breakerReason = null
+          if (settings.adaptive.breaker) {
+            if (slow !== undefined) {
+              breaker.recordFailure(key, slow, Date.now())
+              breakerReason = slow
+            } else {
+              breaker.recordSuccess(key, Date.now())
+            }
+          }
+          if (settings.adaptive.cache && tokens !== null) {
+            if (tokens.cacheReadTokens > 0) {
+              cacheState.delete(cacheKey)
+              cacheState.set(cacheKey, { at: Date.now() })
+              while (cacheState.size > MAX_CACHE_STATE) {
+                const oldest = cacheState.keys().next().value
+                if (oldest === undefined) break
+                cacheState.delete(oldest)
+              }
+            } else {
+              cacheState.delete(cacheKey)
+            }
+          }
+          recordAttempt(settings, info, attempt, 'ok', { finishKind: attempt.finishKind, breakerReason })
+          notePolicySuccess()
+          return
+        }
+        // Content already reached the caller: never replay on another provider.
+        let breakerReason = null
+        if (settings.adaptive.breaker && outcome !== 'aborted') {
+          const kind = failureKindFromFinish({
+            kind: attempt.finishKind ?? 'error',
+            failure: attempt.finishFailure,
+          }) ?? 'error'
+          breaker.recordFailure(key, kind === 'request' ? 'request' : kind, Date.now())
+          breakerReason = kind
+        }
+        const record = recordAttempt(settings, info, attempt, outcome === 'aborted' ? 'aborted' : 'error', {
+          finishKind: attempt.finishKind, error: attempt.error ?? null, breakerReason,
+        })
+        if (outcome === 'aborted') return
+        if (!attempt.terminalYielded) {
+          yield {
+            type: 'finish',
+            reason: {
+              kind: 'error',
+              failure: {
+                message: attempt.error ?? record.error ?? 'provider failed after streaming started',
+                code: 'PI_AI_ERROR',
+              },
+            },
+          }
+        }
+        return
+      }
+
+      // No content was emitted: safe to try the next configured provider.
+      lastError = attempt.error ?? `provider ${slug} failed`
+      const failureKind = failureKindFromFinish({
+        kind: attempt.finishKind ?? 'error',
+        failure: attempt.finishFailure,
+      }) ?? 'error'
+      const reasonKind = outcome === 'slow-ttft' ? 'slow-ttft'
+        : outcome === 'aborted' ? 'aborted'
+          : failureKind
+      let breakerReason = null
+      if (settings.adaptive.breaker && outcome !== 'aborted') {
+        if (reasonKind === 'request') {
+          breaker.recordFailure(key, 'request', Date.now())
+          breakerReason = 'request'
+        } else {
+          const failure = breaker.recordFailure(key, reasonKind === 'format' ? 'format' : reasonKind, Date.now(), {
+            failureThreshold: LIMITS.failureThreshold,
+          })
+          breakerReason = reasonKind
+          void failure
+        }
+      }
+      recordAttempt(settings, info, attempt, outcome === 'aborted' ? 'aborted' : 'error', {
+        finishKind: attempt.finishKind, error: lastError, breakerReason,
+      })
+      if (outcome === 'aborted' && options.signal?.aborted) {
+        yield {
+          type: 'finish',
+          reason: {
+            kind: 'aborted',
+            failure: { message: attempt.error ?? 'request aborted by caller', code: 'ABORTED' },
+          },
+        }
+        return
+      }
+      if (nextSlug === undefined) break
+    }
+
+    if (options.signal?.aborted) {
+      yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'request aborted by caller', code: 'ABORTED' } } }
+      return
+    }
+    const triedText = candidates.join(', ')
+    const message = attempted === 0
+      ? `No configured provider is available for ${modelId} (all cooling down or unavailable: ${triedText}).`
+      : `No available provider for ${modelId} after trying the configured list (${triedText}). Last error: ${lastError || 'unknown'}.`
+
+    addWarning(sessionId, {
+      kind: 'no-option',
+      message: settings.adaptive.paidFallback
+        ? `${message} Trying OpenRouter fallback because paidFallback is enabled.`
+        : `${message} Paid fallback is disabled; no further request was sent.`,
+      route: provider, model: modelId, attempted, maxAttempts: candidates.length,
+    })
+
+    if (settings.log) {
+      jsonl.append({
+        ts: new Date().toISOString(),
+        session: sessionId ?? null,
+        model: modelId,
+        route: provider,
+        requested: triedText,
+        effective: null,
+        fallback: attempted > 0,
+        fallbackReason: 'exhausted',
+        status: 'exhausted',
+        finish: null,
+        attempt: attempted,
+        tokens: null,
+        ttftMs: null,
+        tokPerSec: null,
+        latencyMs: null,
+        costActualUsd: null,
+        costEstimateUsd: null,
+        error: lastError || 'no available provider',
+      })
+    }
+
+    if (settings.adaptive.paidFallback) {
+      warnWriteGuard('OpenRouter fallback')
+      addWarning(sessionId, {
+        kind: 'paid-fallback',
+        message: 'All configured providers failed or are cooling down; trying OpenRouter fallback (may use a paid provider).',
+        route: provider, model: modelId, reason: lastError || 'exhausted',
+      })
+      const info = {
+        route: provider,
+        model: modelId,
+        slug: FALLBACK_SLUG,
+        kind: 'paid-fallback',
+        attemptIndex: attempted,
+        sessionId,
+        settings,
+        cacheWarm: false,
+        fallbackReason: `paid-fallback:${lastError.slice(0, 140)}`,
+      }
+      const now = Date.now()
+      const attempt = {
+        startedAt: now, endedAt: null, firstContentAt: null, committed: false,
+        outcome: undefined, error: undefined, provider: undefined, rawUsage: null, dshUsage: undefined,
+        metadata: undefined, generationId: undefined, httpStatus: undefined, finishKind: null, finishFailure: null,
+        terminalYielded: false,
+      }
+      for await (const chunk of runAttempt(options, provider, modelId, FALLBACK_SLUG, info, attempt)) {
+        yield chunk
+      }
+      const outcome = attempt.outcome ?? 'error'
+      if (attempt.committed && outcome === 'ok') {
+        if (settings.adaptive.breaker) breaker.recordSuccess(`${provider}\u0000${modelId}\u0000__fallback__`, Date.now())
+        recordAttempt(settings, info, attempt, 'ok', { finishKind: attempt.finishKind })
+        notePolicySuccess()
+        return
+      }
+      recordAttempt(settings, info, attempt, outcome === 'aborted' ? 'aborted' : 'error', {
+        finishKind: attempt.finishKind, error: attempt.error ?? 'fallback failed',
+      })
+      if (outcome !== 'aborted') notePolicyFailure(sessionId, attempt.error ?? 'fallback failed')
+      if (attempt.committed) {
+        if (outcome !== 'aborted' && !attempt.terminalYielded) {
+          yield { type: 'finish', reason: { kind: 'error', failure: { message: attempt.error ?? 'fallback failed after streaming started', code: 'PI_AI_ERROR' } } }
+        }
+        return
+      }
+      if (attempt.terminalYielded) return
+      yield {
+        type: 'finish',
+        reason: {
+          kind: outcome === 'aborted' ? 'aborted' : 'error',
+          failure: {
+            message: `OpenRouter fallback failed: ${attempt.error ?? 'unknown error'}`,
+            code: outcome === 'aborted' ? 'ABORTED' : 'PI_AI_ERROR',
+          },
+        },
+      }
+      return
+    }
+
+    notePolicyFailure(sessionId, lastError || message)
+
+    yield {
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: {
+          message: `${message} Paid fallback is disabled; enable adaptive.paidFallback to allow it.`,
+          code: 'PI_AI_ERROR',
+        },
+      },
+    }
+  }
+
   ctx.on('llm/stream', (options, next) => {
     const provider = typeof options?.provider === 'string' ? options.provider : ''
     if (provider.length === 0 || provider.startsWith(HIDDEN_PREFIX)) return next()
@@ -625,19 +1420,41 @@ export function apply(ctx, config) {
     const rule = findRule(settings.rules, provider, modelId)
     if (routingFromRule(rule) === undefined) return next()
 
-    const hiddenRoute = HIDDEN_PREFIX + provider
-    const hiddenProfiles = compute()
-    const profile = hiddenProfiles.get(hiddenRoute)
-    if (profile === undefined) return next()
-    const models = profile.piProvider.getModels()
-    if (!Array.isArray(models) || !models.some((model) => model.id === modelId)) return next()
+    // Editing the rules/adaptive policy resets the failure streak and any
+    // automatic pause, so the user can always resume immediately.
+    const policyKey = policyKeyOf(settings)
+    if (policyKey !== lastPolicyKey) {
+      lastPolicyKey = policyKey
+      failureStreak = 0
+      safeMode = null
+    }
+    if (safeMode !== null) {
+      if (Date.now() < safeMode.until) return next()
+      safeMode = null
+    }
 
-    // Spread keeps every request field intact while selecting the internal
-    // route; the hidden prefix stops this listener from rerouting again.
-    return ctx.llm.stream({ ...options, provider: hiddenRoute })
+    // A rule without explicit providers stays untouched even when adaptive is on.
+    if (rule.providers.length === 0) return next()
+
+    if (!settings.adaptive.enabled) {
+      const hiddenRoute = HIDDEN_PREFIX + provider
+      const hiddenProfiles = compute()
+      const profile = hiddenProfiles.get(hiddenRoute)
+      if (profile === undefined) return next()
+      const models = profile.piProvider.getModels()
+      if (!Array.isArray(models) || !models.some((model) => model.id === modelId)) return next()
+      // Spread keeps every request field intact while selecting the internal
+      // route; the hidden prefix stops this listener from rerouting again.
+      return ctx.llm.stream({ ...options, provider: hiddenRoute })
+    }
+
+    // Warm the catalog lazily for cost estimates; never blocks the request and
+    // never reorders providers.
+    void ensureCatalog(modelId)
+    return adaptiveStream(options, provider, modelId, rule, settings)
   })
 
-  const describe = () => {
+  const describe = (sessionId) => {
     const settings = readSettings(config)
     let defaultSelection = null
     try {
@@ -646,13 +1463,60 @@ export function apply(ctx, config) {
       defaultSelection = null
     }
     const hidden = compute()
+    const activeRoutes = [...new Set([...hidden.keys()].map((route) => parseHiddenRoute(route)?.route ?? route))]
+    const state = sessionId !== undefined && sessionId.length > 0 ? sessions.get(sessionId) : undefined
+    const latestSession = sessionId !== undefined && sessionId.length > 0
+      ? state
+      : [...sessions.values()].sort((a, b) => b.updatedAt - a.updatedAt)[0]
     return {
       ...settings,
+      rules: settings.rules,
       routes: sourceRoutes(ctx, ownAdapter),
-      activeRoutes: [...hidden.keys()].map((route) => route.slice(HIDDEN_PREFIX.length)),
+      activeRoutes,
       defaultSelection,
       observations: [...observations.values()].reverse(),
       canSave: ctx.get('configEditor') !== undefined && ctx.fiber.entry !== undefined,
+      breakers: breaker.snapshot(Date.now()),
+      breakerPolicy: {
+        cooldownMs: LIMITS.cooldownMs,
+        failureThreshold: LIMITS.failureThreshold,
+        ttftMs: LIMITS.ttftMs,
+        ttftPer1kTokensMs: LIMITS.ttftPer1kTokensMs,
+        minTokPerSec: LIMITS.minTokPerSec,
+        largeContextTokens: LIMITS.largeContextTokens,
+      },
+      safeMode: safeMode === null ? null : {
+        active: Date.now() < safeMode.until,
+        until: safeMode.until,
+        retryAfterMs: Math.max(0, safeMode.until - Date.now()),
+        reason: safeMode.reason,
+      },
+      autoDisablePolicy: {
+        afterFailures: LIMITS.autoDisableAfter,
+        pauseMs: LIMITS.safeModeMs,
+      },
+      telemetry: latestSession !== undefined
+        ? {
+          sessionId: latestSession.id,
+          last: latestSession.last,
+          turn: latestSession.turn,
+          previousTurn: latestSession.previousTurn,
+          session: latestSession.session,
+          requests: latestSession.requests.slice(-20),
+          warnings: latestSession.warnings,
+        }
+        : null,
+      log: { enabled: settings.log, dir: jsonl.dir, retentionDays: 10 },
+    }
+  }
+
+  const parseSessionParam = (req) => {
+    try {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const value = url.searchParams.get('session')
+      return typeof value === 'string' && value.length > 0 && value.length <= 200 ? value : undefined
+    } catch {
+      return undefined
     }
   }
 
@@ -665,7 +1529,7 @@ export function apply(ctx, config) {
       path: STATE_PATH,
       handler: async (req, res) => {
         if (req.method === 'GET') {
-          sendJson(res, 200, describe())
+          sendJson(res, 200, describe(parseSessionParam(req)))
           return
         }
         if (req.method !== 'POST') {
@@ -689,7 +1553,7 @@ export function apply(ctx, config) {
           }
           await editor.edit(entry, (current) => ({ ...current, enabled, rules }))
           updateRoutes()
-          sendJson(res, 200, describe())
+          sendJson(res, 200, describe(parseSessionParam(req)))
         } catch (error) {
           sendJson(res, 400, { error: messageOf(error) })
         }
@@ -711,23 +1575,27 @@ export function apply(ctx, config) {
           return
         }
         try {
-          const cached = providerCache.get(model)
-          if (cached !== undefined && Date.now() - cached.at < PROVIDER_CACHE_MS) {
-            sendJson(res, 200, { model, providers: cached.providers, cached: true })
-            return
-          }
-          const providers = await fetchProvidersForModel(model)
-          if (providerCache.size >= 50) {
-            const oldest = providerCache.keys().next().value
-            if (oldest !== undefined) providerCache.delete(oldest)
-          }
-          providerCache.set(model, { at: Date.now(), providers })
-          sendJson(res, 200, { model, providers, cached: false })
+          const entry = await ensureCatalog(model)
+          if (entry === undefined) throw new Error('catalog unavailable')
+          sendJson(res, 200, { model, providers: entry.providers, cached: false })
         } catch (error) {
           sendJson(res, 502, { error: `could not load providers from OpenRouter: ${messageOf(error)}` })
         }
       },
     }), 'openrouter-routing: provider catalog endpoint')
+  })
+
+  // Reset turn totals when the Session closes a turn.
+  ctx.on('session/event', (session, event) => {
+    if (event?.type !== 'turn/end') return
+    const id = typeof session?.id === 'string' ? session.id : undefined
+    if (id === undefined) return
+    const state = sessions.get(id)
+    if (state === undefined) return
+    if (state.turn.attempts > 0) {
+      state.previousTurn = state.turn
+      state.turn = emptyTotals()
+    }
   })
 
   // Register routes for rules already present at plugin start, before the

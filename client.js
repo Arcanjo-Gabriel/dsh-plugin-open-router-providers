@@ -102,9 +102,119 @@ window.__ModuleLoader__.load({
       invalidSlug: 'Invalid provider slug: {slug}',
       providerAlready: 'Provider already selected.',
       modelRequired: 'Every rule needs a model before it can be saved.',
+      sidebarTitle: 'OpenRouter routing',
+      sidebarOpen: 'OpenRouter',
+      sidebarTooltip: 'OpenRouter routing panel',
+      panelTitle: 'OpenRouter routing',
+      panelSubtitle: 'Effective provider, usage, latency and cost. API values and local estimates are labelled separately.',
+      panelLoading: 'Loading telemetry…',
+      panelError: 'Could not load telemetry: {message}',
+      panelDisabled: 'Routing is disabled in the plugin configuration.',
+      panelSafeMode: 'Routing paused automatically for {n} min after repeated failures ({message}). Requests now go straight through the OpenRouter route. Check the credential, model and providers, or edit the plugin config to resume immediately.',
+      panelNoData: 'No routed request yet. Send a message with a routed model.',
+      panelEffective: 'Effective provider',
+      panelRequested: 'Requested provider',
+      panelFallback: 'Fallback',
+      panelYes: 'yes',
+      panelNo: 'no',
+      panelNotReported: 'OpenRouter did not report it',
+      panelProviderSource: 'Source: OpenRouter API ({source})',
+      panelProviderMissing: 'API did not report the provider; value unknown (never guessed).',
+      panelTokens: 'Tokens',
+      panelTurn: 'Turn',
+      panelSession: 'Session',
+      panelTokensSpent: 'Tokens spent',
+      panelCache: 'Cache hit',
+      panelCacheRatio: 'Cache read / prompt',
+      panelInput: 'uncached in',
+      panelOutput: 'out',
+      panelCacheRead: 'cache read',
+      panelCacheWrite: 'cache write',
+      panelTtft: 'TTFT',
+      panelTokSec: 'Output speed',
+      panelLatency: 'Total latency',
+      panelCost: 'Cost (USD)',
+      panelActual: 'API real',
+      panelEstimated: 'Est. catalog',
+      panelActualMissing: 'not reported by API',
+      panelEstimatedMissing: 'no catalog price',
+      panelLocalNote: 'TTFT and tok/s are local clock measurements. Cache-warm and "large context" are local heuristics, not guarantees from OpenRouter.',
+      panelCostNote: 'Real cost comes from OpenRouter usage.cost when present. Estimated cost multiplies tokens by the cached catalog price (cache-write price may be absent and is estimated at input price).',
+      panelBreakers: 'Cooling down (circuit breaker)',
+      panelBreakersEmpty: 'No provider cooling down.',
+      panelWarnings: 'Warnings',
+      panelWarningsEmpty: 'No warnings.',
+      panelDismiss: 'Dismiss',
+      panelBreakerRemaining: '{n}s left: {reason}',
+      panelAttempts: '{n} attempt(s)',
+      panelWarm: 'cache warm (local hint)',
+      panelCold: 'cache cold (local hint)',
+      panelUpdated: 'updated {time}',
+      panelLogInfo: 'JSONL log: {state} (retention 10 days)',
+      panelLogOn: 'opt-in enabled',
+      panelLogOff: 'off (opt-in)',
+      noticeDismiss: 'Dismiss notice',
+      noticeTitle: 'OpenRouter routing',
+      panelHidden: 'Warnings hidden until the panel is reopened.',
     }
 
-    const PT = EN
+    const PT = {
+      ...EN,
+      sidebarTitle: 'Roteamento OpenRouter',
+      sidebarOpen: 'OpenRouter',
+      sidebarTooltip: 'Painel de roteamento OpenRouter',
+      panelTitle: 'Roteamento OpenRouter',
+      panelSubtitle: 'Provedor efetivo, uso, latência e custo. Valores da API e estimativas locais são rotulados separadamente.',
+      panelLoading: 'A carregar telemetria…',
+      panelError: 'Não foi possível carregar a telemetria: {message}',
+      panelDisabled: 'O roteamento está desativado na configuração do plugin.',
+      panelSafeMode: 'Roteamento suspenso automaticamente durante {n} min após falhas repetidas ({message}). Os pedidos seguem agora directamente pela rota OpenRouter. Verifica a credencial, o modelo e os provedores, ou edita a configuração do plugin para retomar já.',
+      panelNoData: 'Ainda não há pedido roteado. Envia uma mensagem com um modelo roteado.',
+      panelEffective: 'Provedor efetivo',
+      panelRequested: 'Provedor pedido',
+      panelFallback: 'Fallback',
+      panelYes: 'sim',
+      panelNo: 'não',
+      panelNotReported: 'O OpenRouter não informou',
+      panelProviderSource: 'Fonte: API OpenRouter ({source})',
+      panelProviderMissing: 'A API não informou o provedor; valor desconhecido (nunca inferido).',
+      panelTokens: 'Tokens',
+      panelTurn: 'Turno',
+      panelSession: 'Sessão',
+      panelTokensSpent: 'Tokens gastos',
+      panelCache: 'Cache hit',
+      panelCacheRatio: 'Cache lido / prompt',
+      panelInput: 'entrada sem cache',
+      panelOutput: 'saída',
+      panelCacheRead: 'cache lido',
+      panelCacheWrite: 'cache escrito',
+      panelTtft: 'TTFT',
+      panelTokSec: 'Velocidade de saída',
+      panelLatency: 'Latência total',
+      panelCost: 'Custo (USD)',
+      panelActual: 'Real (API)',
+      panelEstimated: 'Est. catálogo',
+      panelActualMissing: 'não informado pela API',
+      panelEstimatedMissing: 'sem preço no catálogo',
+      panelLocalNote: 'TTFT e tok/s são medições locais de relógio. Cache quente e "contexto grande" são heurísticas locais, não garantias do OpenRouter.',
+      panelCostNote: 'O custo real vem de usage.cost do OpenRouter quando presente. O custo estimado multiplica os tokens pelo preço do catálogo em cache (se falta preço de escrita de cache, usa o preço de entrada).',
+      panelBreakers: 'Em cooldown (circuit breaker)',
+      panelBreakersEmpty: 'Nenhum provedor em cooldown.',
+      panelWarnings: 'Avisos',
+      panelWarningsEmpty: 'Sem avisos.',
+      panelDismiss: 'Dispensar',
+      panelBreakerRemaining: 'faltam {n}s: {reason}',
+      panelAttempts: '{n} tentativa(s)',
+      panelWarm: 'cache quente (pista local)',
+      panelCold: 'cache fria (pista local)',
+      panelUpdated: 'atualizado {time}',
+      panelLogInfo: 'Log JSONL: {state} (retenção 10 dias)',
+      panelLogOn: 'opt-in ativo',
+      panelLogOff: 'desligado (opt-in)',
+      noticeDismiss: 'Dispensar aviso',
+      noticeTitle: 'Roteamento OpenRouter',
+      panelHidden: 'Avisos ocultos até reabrir o painel.',
+    }
 
     // The plugin UI is English. Reuse the English baseline for the required zh
     // baseline too; `PT` is an alias so the fallback path is English as well.
@@ -177,6 +287,28 @@ window.__ModuleLoader__.load({
       '.orrt-save{background:var(--dsw-alias-label-primary,#1f2328);color:var(--dsw-alias-bg-layer-3,#fff)}',
       '.orrt-discard:disabled,.orrt-save:disabled{opacity:.4;cursor:default}',
       '.orrt-retry{appearance:none;align-self:flex-start;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:8px;background:none;color:var(--dsw-alias-label-primary,#1f2328);padding:5px 12px;font:inherit;font-size:13px;cursor:pointer}',
+      '.orrt-sideBtn{display:flex;align-items:center;gap:8px;appearance:none;border:0;background:none;color:var(--dsw-alias-label-secondary,#6b7280);font:inherit;font-size:13px;padding:6px 8px;border-radius:6px;cursor:pointer;width:100%;min-width:0}',
+      '.orrt-sideBtn:hover,.orrt-sideBtn:focus-visible{background:var(--dsw-alias-bg-module-platform,#eef0f4);color:var(--dsw-alias-label-primary,#1f2328);outline:none}',
+      '.orrt-sideBtnGlyph{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;font-size:12px}',
+      '.orrt-sideBtnLabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.orrt-panel{display:flex;flex-direction:column;gap:10px;padding:12px;min-width:0;color:var(--dsw-alias-label-primary,#1f2328);font-size:13px;line-height:1.45}',
+      '.orrt-panelHead{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}',
+      '.orrt-panelTitle{font-size:14px;font-weight:600;margin:0}',
+      '.orrt-panelHint{font-size:12px;line-height:1.55;color:var(--dsw-alias-label-tertiary,#8b93a1);margin:0}',
+      '.orrt-panelCard{border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column;gap:4px;background:var(--dsw-alias-bg-layer-2,#f7f8fa);min-width:0}',
+      '.orrt-panelRow{display:flex;align-items:baseline;justify-content:space-between;gap:10px;min-width:0}',
+      '.orrt-panelKey{font-size:12px;color:var(--dsw-alias-label-tertiary,#8b93a1);flex:none}',
+      '.orrt-panelVal{font-size:12px;text-align:right;overflow-wrap:anywhere;min-width:0;font-variant-numeric:tabular-nums}',
+      '.orrt-panelVal code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px}',
+      '.orrt-panelTag{display:inline-block;border-radius:999px;padding:0 6px;font-size:10px;line-height:16px;background:var(--dsw-alias-bg-module-platform,#eef0f4);color:var(--dsw-alias-label-secondary,#6b7280);vertical-align:middle}',
+      '.orrt-panelWarn{border-color:var(--dsw-alias-state-warn-primary,#b45309);}',
+      '.orrt-panelWarnText{font-size:12px;color:var(--dsw-alias-state-warn-primary,#b45309);white-space:pre-wrap;overflow-wrap:anywhere}',
+      '.orrt-panelWarnHead{display:flex;align-items:center;gap:6px;justify-content:space-between}',
+      '.orrt-panelDismiss{appearance:none;border:0;background:none;color:var(--dsw-alias-brand-primary,#4f6ef7);font:inherit;font-size:11px;cursor:pointer;padding:0}',
+      '.orrt-panelSection{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary,#6b7280);margin:0}',
+      '.orrt-noticeWrap{display:flex;flex-direction:column;gap:6px;padding:0 12px 8px;min-width:0}',
+      '.orrt-notice{border:1px solid var(--dsw-alias-state-warn-primary,#b45309);border-radius:8px;padding:7px 10px;display:flex;gap:8px;align-items:flex-start;justify-content:space-between;background:var(--dsw-alias-bg-layer-2,#f7f8fa);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary,#1f2328);min-width:0}',
+      '.orrt-noticeText{min-width:0;overflow-wrap:anywhere}',
       '@media (max-width:640px){.orrt-actions{margin-left:0;width:100%;justify-content:flex-end}}',
     ].join('\n')
 
@@ -830,6 +962,207 @@ window.__ModuleLoader__.load({
             }, saving ? t('saving') : t('save')))))
     }
 
+    function useTelemetry(sessionId) {
+      const [data, setData] = useState({ phase: 'loading', value: null, error: '' })
+      useEffect(() => {
+        let cancelled = false
+        const load = async () => {
+          try {
+            const query = typeof sessionId === 'string' && sessionId.length > 0
+              ? `?session=${encodeURIComponent(sessionId)}` : ''
+            const value = await requestJson(`${API_STATE}${query}`)
+            if (!cancelled) setData({ phase: 'ready', value, error: '' })
+          } catch (error) {
+            if (!cancelled) {
+              setData((prev) => ({
+                phase: prev.value !== null ? 'ready' : 'error',
+                value: prev.value,
+                error: error instanceof Error ? error.message : String(error),
+              }))
+            }
+          }
+        }
+        void load()
+        const timer = setInterval(() => { void load() }, 2500)
+        return () => {
+          cancelled = true
+          clearInterval(timer)
+        }
+      }, [sessionId])
+      return data
+    }
+
+    function fmtUsd(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return null
+      if (value === 0) return '$0'
+      if (Math.abs(value) < 0.0001) return `$${value.toExponential(3)}`
+      return `$${value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`
+    }
+
+    function fmtMs(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return null
+      if (value < 1000) return `${Math.round(value)} ms`
+      return `${(value / 1000).toFixed(2)} s`
+    }
+
+    function pct(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return null
+      return `${(value * 100).toFixed(1)}%`
+    }
+
+    function fmtInt(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+      return Math.round(value).toLocaleString()
+    }
+
+    function Row(key, value, extra) {
+      return h('div', { className: 'orrt-panelRow' },
+        h('span', { className: 'orrt-panelKey' }, key),
+        h('span', { className: 'orrt-panelVal' }, value, extra ?? null))
+    }
+
+    function TotalsCard(label, totals, t) {
+      const safe = totals !== null && typeof totals === 'object' ? totals : null
+      const ratio = safe !== null && safe.cacheReadTokens + safe.inputTokens + safe.cacheWriteTokens > 0
+        ? safe.cacheReadTokens / (safe.cacheReadTokens + safe.inputTokens + safe.cacheWriteTokens) : null
+      return h('div', { className: 'orrt-panelCard', key: label },
+        h('span', { className: 'orrt-panelSection' }, `${label} — ${t('panelTokensSpent')}`),
+        Row(t('panelTokens'), `${fmtInt(safe?.inputTokens)} in + ${fmtInt(safe?.outputTokens)} out`),
+        Row(t('panelCacheRead'), fmtInt(safe?.cacheReadTokens)),
+        Row(t('panelCacheWrite'), fmtInt(safe?.cacheWriteTokens)),
+        Row(t('panelCache'), pct(ratio) ?? '—'),
+        Row(t('panelCost'), safe === null ? '—'
+          : `${t('panelActual')}: ${fmtUsd(safe.actualUsd) ?? '—'}${safe.actualMissing > 0 ? ` (${safe.actualMissing} ${t('panelActualMissing')})` : ''} · ${t('panelEstimated')}: ${fmtUsd(safe.estimatedUsd) ?? '—'}${safe.estimatedMissing > 0 ? ` (${safe.estimatedMissing} ${t('panelEstimatedMissing')})` : ''}`),
+        Row('Requests', fmtInt(safe?.attempts)))
+    }
+
+    function RoutingPanel(props) {
+      const t = useCallback((key, params) => {
+        if (typeof props.t === 'function') return props.t(key, params)
+        return fmt(PT[key] !== undefined ? PT[key] : key, params)
+      }, [props.t])
+      const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
+      const { phase, value, error } = useTelemetry(sessionId)
+      const [dismissedAt, setDismissedAt] = useState(null)
+      if (value === null) {
+        return h('div', { className: 'orrt-panel' },
+          h('p', { className: 'orrt-panelHint' }, phase === 'error' ? t('panelError', { message: error }) : t('panelLoading')))
+      }
+      const telemetry = value.telemetry ?? null
+      const last = telemetry?.last ?? null
+      const breakers = Array.isArray(value.breakers) ? value.breakers : []
+      const warnings = Array.isArray(telemetry?.warnings) ? telemetry.warnings : []
+      const enabled = value.enabled !== false
+      const safeMode = value.safeMode ?? null
+      if (value.sidebar === false) return null
+      const visibleWarnings = warnings.filter((entry) => entry?.at !== dismissedAt)
+      return h('div', { className: 'orrt-panel' },
+        h('div', { className: 'orrt-panelHead' },
+          h('div', null,
+            h('h2', { className: 'orrt-panelTitle' }, t('panelTitle')),
+            h('p', { className: 'orrt-panelHint' }, t('panelSubtitle')))),
+        !enabled ? h('p', { className: 'orrt-panelHint orrt-warn' }, t('panelDisabled')) : null,
+        safeMode !== null && safeMode.active === true
+          ? h('p', { className: 'orrt-panelHint orrt-warn' }, t('panelSafeMode', {
+            n: Math.max(1, Math.ceil((safeMode.retryAfterMs ?? 0) / 60000)),
+            message: String(safeMode.reason ?? ''),
+          }))
+          : null,
+        last === null
+          ? h('p', { className: 'orrt-panelHint' }, t('panelNoData'))
+          : h('div', { className: 'orrt-panelCard' },
+            h('div', { className: 'orrt-panelHead' },
+              h('span', { className: 'orrt-panelSection' }, t('panelEffective')),
+              last.fallback ? h('span', { className: 'orrt-panelTag' }, t('panelFallback')) : null,
+              last.cacheWarm ? h('span', { className: 'orrt-panelTag' }, t('panelWarm')) : h('span', { className: 'orrt-panelTag' }, t('panelCold'))),
+            h('div', { className: 'orrt-panelVal' },
+              last.effectiveProvider !== null && last.effectiveProvider !== undefined
+                ? h('code', null, String(last.effectiveProvider))
+                : t('panelProviderMissing')),
+            typeof last.effectiveProvider === 'string'
+              ? h('span', { className: 'orrt-panelHint' }, t('panelProviderSource', { source: last.effectiveProviderSource }))
+              : null,
+            Row(t('panelRequested'), h('code', null, String(last.requestedProvider ?? '—'))),
+            Row(t('panelFallback'), last.fallback ? `${t('panelYes')}${last.fallbackReason ? ` — ${last.fallbackReason}` : ''}` : t('panelNo')),
+            Row('Model', h('code', null, String(last.model ?? '—'))),
+            Row(t('panelStatus'), String(last.status ?? '—')),
+            Row(t('panelTokens'), `${fmtInt(last.tokens?.inputTokens)} + ${fmtInt(last.tokens?.outputTokens)}`),
+            Row(t('panelCacheRead'), fmtInt(last.tokens?.cacheReadTokens)),
+            Row(t('panelCacheWrite'), fmtInt(last.tokens?.cacheWriteTokens)),
+            Row(t('panelCache'), pct(last.cacheHitRatio) ?? '—'),
+            Row(t('panelTtft'), fmtMs(last.ttftMs) ?? '—'),
+            Row(t('panelTokSec'), typeof last.tokPerSec === 'number' ? `${last.tokPerSec.toFixed(1)} tok/s` : '—'),
+            Row(t('panelLatency'), fmtMs(last.latencyMs) ?? '—'),
+            Row(t('panelActual'), fmtUsd(last.costActualUsd) ?? t('panelActualMissing')),
+            Row(t('panelEstimated'), fmtUsd(last.costEstimateUsd) ?? t('panelEstimatedMissing')),
+            Number.isFinite(last.attemptIndex) && last.attemptIndex > 0
+              ? h('span', { className: 'orrt-panelHint' }, t('panelAttempts', { n: last.attemptIndex + 1 })) : null,
+            h('p', { className: 'orrt-panelHint' }, t('panelLocalNote'))),
+        telemetry !== null ? TotalsCard(t('panelTurn'), telemetry.turn, t) : null,
+        telemetry !== null ? TotalsCard(t('panelSession'), telemetry.session, t) : null,
+        h('p', { className: 'orrt-panelHint' }, t('panelCostNote')),
+        h('div', { className: 'orrt-panelCard' },
+          h('span', { className: 'orrt-panelSection' }, t('panelBreakers')),
+          breakers.length === 0
+            ? h('span', { className: 'orrt-panelHint' }, t('panelBreakersEmpty'))
+            : breakers.map((entry) => h('div', { key: String(entry.key), className: 'orrt-panelRow' },
+              h('span', { className: 'orrt-panelKey' }, String(entry.key).split('\u0000').slice(-1)[0]),
+              h('span', { className: 'orrt-panelVal' }, t('panelBreakerRemaining', { n: Math.ceil((entry.remainingMs ?? 0) / 1000), reason: String(entry.lastReason ?? '') }))))),
+        h('div', { className: 'orrt-panelCard' },
+          h('span', { className: 'orrt-panelSection' }, t('panelWarnings')),
+          visibleWarnings.length === 0
+            ? h('span', { className: 'orrt-panelHint' }, t('panelWarningsEmpty'))
+            : visibleWarnings.slice(0, 6).map((entry, i) => h('div', { key: `${entry.at}-${i}`, className: 'orrt-panelWarnHead' },
+              h('span', { className: 'orrt-panelWarnText' }, String(entry.message ?? entry.kind ?? '')),
+              h('button', {
+                type: 'button', className: 'orrt-panelDismiss', 'aria-label': t('panelDismiss'),
+                onClick: () => setDismissedAt(entry.at),
+              }, '×')))),
+        h('p', { className: 'orrt-panelHint' }, t('panelLogInfo', { state: value.log?.enabled ? t('panelLogOn') : t('panelLogOff') })),
+        h('p', { className: 'orrt-panelHint' }, t('panelUpdated', { time: new Date().toLocaleTimeString() })))
+    }
+
+    function SidebarOpenButton(props) {
+      const t = useCallback((key, params) => {
+        if (typeof props.t === 'function') return props.t(key, params)
+        return fmt(PT[key] !== undefined ? PT[key] : key, params)
+      }, [props.t])
+      const wide = props.wide !== false
+      const { value } = useTelemetry(props.sessionId ?? '')
+      const open = useCallback(() => {
+        if (typeof props.openPanel === 'function') props.openPanel()
+      }, [props.openPanel])
+      return h('button', {
+        ...(value !== null && value.sidebar === false ? { hidden: true } : {}),
+        type: 'button', className: 'orrt-sideBtn', onClick: open,
+        'aria-label': t('sidebarTooltip'), title: t('sidebarTooltip'),
+      },
+      h('span', { className: 'orrt-sideBtnGlyph', 'aria-hidden': 'true' }, '⇄'),
+      wide ? h('span', { className: 'orrt-sideBtnLabel' }, t('sidebarOpen')) : null)
+    }
+
+    function ComposerNotice(props) {
+      const t = useCallback((key, params) => {
+        if (typeof props.t === 'function') return props.t(key, params)
+        return fmt(PT[key] !== undefined ? PT[key] : key, params)
+      }, [props.t])
+      const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
+      const { value } = useTelemetry(sessionId)
+      const [dismissed, setDismissed] = useState(null)
+      if (value !== null && value.sidebar === false) return null
+      const warnings = Array.isArray(value?.telemetry?.warnings) ? value.telemetry.warnings : []
+      const latest = warnings[0]
+      if (latest === undefined || dismissed === latest.at) return null
+      return h('div', { className: 'orrt-noticeWrap' },
+        h('div', { className: 'orrt-notice', role: 'status' },
+          h('div', { className: 'orrt-noticeText' },
+            h('strong', null, `${t('noticeTitle')}: `), String(latest.message ?? latest.kind ?? '')),
+          h('button', {
+            type: 'button', className: 'orrt-panelDismiss', 'aria-label': t('noticeDismiss'),
+            onClick: () => setDismissed(latest.at),
+          }, '×')))
+    }
+
     return {
       name: 'openrouter-routing',
       apply(ctx) {
@@ -858,6 +1191,41 @@ window.__ModuleLoader__.load({
             register(),
             (props) => h(BundleConfigView, props ?? {}),
           ))
+
+          // Right-sidebar telemetry panel. The `sidebar` config toggle hides
+          // these entries at render time; the configuration page and host
+          // routes stay usable either way.
+          ctx.effect(() => slots.inject('sidebar.right.pane.tab', () => slots.register(
+            { name: 'sidebar.right.pane.tab', key: PACKAGE_NAME, locale: NS },
+            (props) => h(RoutingPanel, props ?? {}),
+          )), 'openrouter-routing: sidebar panel')
+
+          const openPanel = () => {
+            try {
+              const sidebarRight = typeof ctx.get === 'function' ? ctx.get('sidebarRight') : undefined
+              if (sidebarRight !== undefined && typeof sidebarRight.openTab === 'function') {
+                sidebarRight.openTab('openrouter-routing')
+              }
+            } catch { /* ignore */ }
+          }
+          ctx.effect(() => slots.inject('sidebar.footer.action', () => slots.register({
+            name: 'sidebar.footer.action', id: 'openrouter-routing', order: 90, locale: NS,
+            inject: () => ({ openPanel }),
+          }, (props) => h(SidebarOpenButton, props ?? {}))), 'openrouter-routing: sidebar footer button')
+
+          ctx.effect(() => slots.inject('conversation.composer.dock', () => slots.register({
+            name: 'conversation.composer.dock', id: 'openrouter-routing-notice', order: 50, locale: NS,
+          }, (props) => h(ComposerNotice, props ?? {}))), 'openrouter-routing: composer notice')
+        })
+        // Tab type must be registered against the sidebar service when present.
+        ctx.inject(['sidebarRightTabs'], (tabCtx) => {
+          const tabs = tabCtx.get('sidebarRightTabs')
+          if (tabs === undefined || typeof tabs.register !== 'function') return
+          tabCtx.effect(() => tabs.register({
+            id: PACKAGE_NAME,
+            kind: 'openrouter-routing',
+            title: () => 'OpenRouter',
+          }), 'openrouter-routing: sidebar tab type')
         })
       },
     }
