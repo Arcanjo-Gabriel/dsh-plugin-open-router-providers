@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "OpenRouter routing",
-    "description": "Chooses the upstream provider OpenRouter uses for each configured model, with ordered fallback when you want it.",
+    "description": "Chooses the upstream provider or specific endpoint OpenRouter uses for each configured model, with ordered alternatives when you want them. Interface available in English, French and European Portuguese.",
     "detail": "docs/DETAIL.md"
   }
 }

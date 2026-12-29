@@ -46,6 +46,8 @@ export const inject = ['llm']
 
 const STATE_PATH = '/api/openrouter-routing/state'
 const PROVIDERS_PATH = '/api/openrouter-routing/providers'
+const LANGUAGE_PATH = '/api/openrouter-routing/language'
+const LANGUAGES = ['auto', 'en', 'fr', 'pt']
 const OPENROUTER_API = 'https://openrouter.ai/api/v1'
 const PROVIDER_CACHE_MS = 10 * 60 * 1000
 const MAX_BODY_BYTES = 256 * 1024
@@ -158,10 +160,23 @@ export const Config = z.object({
   }),
   sidebar: z.boolean().default(true).volatile(),
   log: z.boolean().default(false),
+  language: z.union(['auto', 'en', 'fr', 'pt']).default('auto').volatile(),
 })
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error)
+}
+
+function normalizeLanguage(value) {
+  return typeof value === 'string' && LANGUAGES.includes(value) ? value : 'auto'
+}
+
+/** Error carrying a stable diagnostic code (plus optional params) the client localizes. */
+function codedError(code, message, params) {
+  const error = new Error(message)
+  error.code = code
+  if (params !== undefined) error.params = params
+  return error
 }
 
 function readField(value, fallback) {
@@ -193,19 +208,19 @@ function uniqueStrings(values) {
 function normalizeRules(input, strict = true) {
   if (input === undefined || input === null) return []
   if (!Array.isArray(input)) {
-    if (strict) throw new Error('rules must be an array')
+    if (strict) throw codedError('errorRulesNotArray', 'rules must be an array')
     return []
   }
   const rules = []
   for (let index = 0; index < input.length; index += 1) {
     const entry = input[index]
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
-      if (strict) throw new Error(`rule ${index + 1} must be an object`)
+      if (strict) throw codedError('errorRuleNotObject', `rule ${index + 1} must be an object`, { n: index + 1 })
       continue
     }
     const model = typeof entry.model === 'string' ? entry.model.trim() : ''
     if (model.length === 0) {
-      if (strict) throw new Error(`rule ${index + 1}: model is required`)
+      if (strict) throw codedError('errorModelRequiredRule', `rule ${index + 1}: model is required`, { n: index + 1 })
       continue
     }
     const route = typeof entry.route === 'string' ? entry.route.trim() : ''
@@ -213,7 +228,7 @@ function normalizeRules(input, strict = true) {
     const providers = []
     for (const provider of uniqueStrings(Array.isArray(entry.providers) ? entry.providers : [])) {
       if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(provider)) {
-        if (strict) throw new Error(`rule ${index + 1}: provider "${provider}" is not a valid OpenRouter provider slug`)
+        if (strict) throw codedError('errorInvalidProviderSlug', `rule ${index + 1}: provider "${provider}" is not a valid OpenRouter provider slug`, { n: index + 1, slug: provider })
         continue
       }
       providers.push(provider)
@@ -232,7 +247,8 @@ function readSettings(config) {
   const adaptive = readAdaptive(readField(config?.adaptive, undefined))
   const sidebar = readField(config?.sidebar, true) !== false
   const log = readField(config?.log, false) === true
-  return { enabled, rules: normalizeRules(raw, false), adaptive, sidebar, log }
+  const language = normalizeLanguage(readField(config?.language, 'auto'))
+  return { enabled, rules: normalizeRules(raw, false), adaptive, sidebar, log, language }
 }
 
 function escapeRegExp(text) {
@@ -490,7 +506,7 @@ function readRequestBody(req) {
     req.on('data', (chunk) => {
       size += chunk.length
       if (size > MAX_BODY_BYTES) {
-        reject(new Error('request body is too large'))
+        reject(codedError('errorTooLarge', 'request body is too large'))
         req.destroy()
         return
       }
@@ -526,13 +542,13 @@ async function fetchOpenRouterJson(url, signal) {
     headers: { accept: 'application/json' },
     signal,
   })
-  if (!response.ok) throw new Error(`OpenRouter answered HTTP ${response.status}`)
+  if (!response.ok) throw codedError('errorOpenRouterHttp', `OpenRouter answered HTTP ${response.status}`, { status: response.status })
   return response.json()
 }
 
 async function fetchProvidersForModel(model) {
   const segments = model.split('/').filter((segment) => segment.length > 0)
-  if (segments.length < 2) throw new Error('the model must look like author/model')
+  if (segments.length < 2) throw codedError('errorModelShape', 'the model must look like author/model')
   const encodedModel = segments.map(encodeURIComponent).join('/')
   const signal = AbortSignal.timeout(20000)
   const [endpointsResponse, providersResponse] = await Promise.all([
@@ -541,8 +557,8 @@ async function fetchProvidersForModel(model) {
   ])
   const endpoints = endpointsResponse?.data?.endpoints
   const providerList = providersResponse?.data
-  if (!Array.isArray(endpoints)) throw new Error('OpenRouter did not return endpoints for this model')
-  if (!Array.isArray(providerList)) throw new Error('OpenRouter did not return a provider catalog')
+  if (!Array.isArray(endpoints)) throw codedError('errorNoEndpoints', 'OpenRouter did not return endpoints for this model')
+  if (!Array.isArray(providerList)) throw codedError('errorNoProviderCatalog', 'OpenRouter did not return a provider catalog')
   const byName = new Map()
   for (const provider of providerList) {
     if (provider !== null && typeof provider === 'object'
@@ -688,13 +704,20 @@ export function apply(ctx, config) {
     if (failureStreak < LIMITS.autoDisableAfter) return
     const now = Date.now()
     failureStreak = 0
+    const rawReason = String(reason || 'all configured providers failed').slice(0, 200)
+    const reasonCode = rawReason === 'all configured providers failed' ? 'errorAllProvidersFailed' : undefined
     safeMode = {
       at: now,
       until: now + LIMITS.safeModeMs,
-      reason: String(reason || 'all configured providers failed').slice(0, 200),
+      reason: rawReason,
+      reasonCode,
     }
     addWarning(sessionId, {
       kind: 'auto-disabled',
+      n: Math.ceil(LIMITS.safeModeMs / 60000),
+      count: LIMITS.autoDisableAfter,
+      reason: rawReason,
+      ...(reasonCode === undefined ? {} : { reasonCode }),
       message: `OpenRouter adaptive routing paused for ${Math.ceil(LIMITS.safeModeMs / 60000)} min after ${LIMITS.autoDisableAfter} consecutive failed requests (${safeMode.reason}). Requests now use the OpenRouter route directly; check the credential/model/providers or edit the plugin configuration to resume earlier.`,
     })
   }
@@ -1312,6 +1335,9 @@ export function apply(ctx, config) {
         ? `${message} Trying OpenRouter fallback because paidFallback is enabled.`
         : `${message} Paid fallback is disabled; no further request was sent.`,
       route: provider, model: modelId, attempted, maxAttempts: candidates.length,
+      tried: candidates,
+      paidFallback: settings.adaptive.paidFallback === true,
+      lastError: lastError || '',
     })
 
     if (settings.log) {
@@ -1470,6 +1496,7 @@ export function apply(ctx, config) {
       : [...sessions.values()].sort((a, b) => b.updatedAt - a.updatedAt)[0]
     return {
       ...settings,
+      language: settings.language,
       rules: settings.rules,
       routes: sourceRoutes(ctx, ownAdapter),
       activeRoutes,
@@ -1490,6 +1517,7 @@ export function apply(ctx, config) {
         until: safeMode.until,
         retryAfterMs: Math.max(0, safeMode.until - Date.now()),
         reason: safeMode.reason,
+        ...(safeMode.reasonCode === undefined ? {} : { reasonCode: safeMode.reasonCode }),
       },
       autoDisablePolicy: {
         afterFailures: LIMITS.autoDisableAfter,
@@ -1541,21 +1569,25 @@ export function apply(ctx, config) {
           const raw = await readRequestBody(req)
           const input = raw.length === 0 ? {} : JSON.parse(raw)
           if (input === null || typeof input !== 'object' || Array.isArray(input)) {
-            throw new Error('invalid configuration payload')
+            throw codedError('errorInvalidPayload', 'invalid configuration payload')
           }
           const enabled = typeof input.enabled === 'boolean' ? input.enabled : readSettings(config).enabled
           const rules = normalizeRules(input.rules ?? readSettings(config).rules)
           const entry = ctx.fiber.entry
           const editor = ctx.get('configEditor')
           if (entry === undefined || editor === undefined) {
-            sendJson(res, 503, { error: 'configuration editor is not available in this profile' })
+            sendJson(res, 503, { error: 'configuration editor is not available in this profile', errorCode: 'errorNoEditor' })
             return
           }
           await editor.edit(entry, (current) => ({ ...current, enabled, rules }))
           updateRoutes()
           sendJson(res, 200, describe(parseSessionParam(req)))
         } catch (error) {
-          sendJson(res, 400, { error: messageOf(error) })
+          sendJson(res, 400, {
+            error: messageOf(error),
+            ...(typeof error?.code === 'string' ? { errorCode: error.code } : {}),
+            ...(error?.params !== undefined ? { errorParams: error.params } : {}),
+          })
         }
       },
     }), 'openrouter-routing: state endpoint')
@@ -1571,18 +1603,68 @@ export function apply(ctx, config) {
         }
         const model = parseModelParam(req).trim()
         if (model.length === 0 || model.length > 256 || model.includes('..')) {
-          sendJson(res, 400, { error: 'missing or invalid model query parameter' })
+          sendJson(res, 400, { error: 'missing or invalid model query parameter', errorCode: 'errorInvalidModelParam' })
           return
         }
         try {
           const entry = await ensureCatalog(model)
-          if (entry === undefined) throw new Error('catalog unavailable')
+          if (entry === undefined) throw codedError('errorCatalogUnavailable', 'catalog unavailable')
           sendJson(res, 200, { model, providers: entry.providers, cached: false })
         } catch (error) {
-          sendJson(res, 502, { error: `could not load providers from OpenRouter: ${messageOf(error)}` })
+          if (typeof error?.code === 'string') {
+            sendJson(res, 502, {
+              error: messageOf(error),
+              errorCode: error.code,
+              ...(error.params !== undefined ? { errorParams: error.params } : {}),
+            })
+          } else {
+            sendJson(res, 502, {
+              error: `could not load providers from OpenRouter: ${messageOf(error)}`,
+              errorCode: 'errorProvidersLoadFailed',
+              errorParams: { detail: messageOf(error) },
+            })
+          }
         }
       },
     }), 'openrouter-routing: provider catalog endpoint')
+
+    webCtx.effect(() => webServer.register({
+      kind: 'exact',
+      path: LANGUAGE_PATH,
+      handler: async (req, res) => {
+        if (req.method === 'GET') {
+          sendJson(res, 200, { language: readSettings(config).language })
+          return
+        }
+        if (req.method !== 'POST') {
+          res.writeHead(405, { allow: 'GET, POST' })
+          res.end()
+          return
+        }
+        try {
+          const raw = await readRequestBody(req)
+          const input = raw.length === 0 ? {} : JSON.parse(raw)
+          if (input === null || typeof input !== 'object' || Array.isArray(input)
+            || typeof input.language !== 'string' || !LANGUAGES.includes(input.language)) {
+            throw codedError('errorInvalidLanguage', 'invalid interface language')
+          }
+          const entry = ctx.fiber.entry
+          const editor = ctx.get('configEditor')
+          if (entry === undefined || editor === undefined) {
+            sendJson(res, 503, { error: 'configuration editor is not available in this profile', errorCode: 'errorNoEditor' })
+            return
+          }
+          await editor.edit(entry, (current) => ({ ...current, language: input.language }))
+          sendJson(res, 200, { language: input.language })
+        } catch (error) {
+          sendJson(res, 400, {
+            error: messageOf(error),
+            ...(typeof error?.code === 'string' ? { errorCode: error.code } : {}),
+            ...(error?.params !== undefined ? { errorParams: error.params } : {}),
+          })
+        }
+      },
+    }), 'openrouter-routing: language endpoint')
   })
 
   // Reset turn totals when the Session closes a turn.

@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "OpenRouter routing",
-    "description": "Chooses the upstream provider or specific endpoint OpenRouter uses for each configured model, with ordered alternatives when you want them.",
-    "detail": "docs/DETAIL.md"
+    "title": "Roteamento OpenRouter",
+    "description": "Escolhe o provedor upstream ou o endpoint específico que o OpenRouter usa para cada modelo configurado, com alternativas ordenadas quando quiseres. Interface disponível em inglês, francês e português de Portugal.",
+    "detail": "docs/DETAIL.pt.md"
   }
 }

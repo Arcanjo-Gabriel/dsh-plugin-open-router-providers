@@ -4,6 +4,8 @@
 
 A DeepSeek Harness (DSH) bundle that chooses **which OpenRouter upstream provider** serves each model already configured on an OpenRouter route. It uses the native `@deepseek-ai/dsh-llm-pi-ai` adapter, so messages, tools, images and reasoning keep working.
 
+The plugin interface is available in **English**, **French** and **European Portuguese**. Under **Plugins → OpenRouter routing**, the **Interface language** field selects one of these three languages, or **Automatic** to follow the DeepSeek Harness language. The choice applies to the whole plugin — configuration page, right-sidebar panel, sidebar button, notices and live tab title — and is stored in the profile configuration (`language: auto | en | fr | pt`, default `auto`). No restart is needed.
+
 ## What it adds
 
 - A configuration page under **Plugins → OpenRouter routing**.
@@ -37,6 +39,7 @@ Profile configuration (every field has a sensible default):
       paidFallback: false # false = stop and warn after the configured list
     sidebar: true         # panel and sidebar button
     log: false            # opt-in JSONL, 10-day retention
+    language: auto        # plugin interface: auto (follow DSH), en, fr or pt
 ```
 
 - **Order**: `rules[].providers` is the primary source and is walked exactly as written. The catalog is never used to reorder; `orderCandidates` returns the list unchanged. For rules with explicit providers, each slug is tried with `provider.only: [slug]` and `allow_fallbacks: false`; when `mode: order` has `allowFallbacks: true`, OpenRouter's own fallback remains allowed inside each attempt.
@@ -110,16 +113,20 @@ Disable it from its plugin page, or uninstall it from the `…` menu.
 ## Tests
 
 ```powershell
-node --test test\smoke.mjs test\adaptive.mjs
+node --test test\smoke.mjs test\adaptive.mjs test\i18n.mjs test\i18n.functional.mjs
 ```
 
 The tests use a fake `llm` service and make no network calls or profile writes.
 `test/adaptive.mjs` covers configured order, pre-content fallback, breaker,
 `paidFallback`, API-vs-estimate telemetry, write guard, JSONL rotation/cleanup
-and the defensive parser.
+and the defensive parser. `test/i18n.mjs` and `test/i18n.functional.mjs` check
+that English, French and European Portuguese dictionaries have identical keys
+and placeholders, that the language endpoint validates and persists the
+selection, and that the client registers the three dictionaries and all UI
+surfaces.
 
 ## Security
 
 - The API key is never copied into plugin configuration; pi-ai resolves it from the original credential reference.
-- The plugin stores only route/model/mode/providers plus `adaptive`, `sidebar` and `log`.
+- The plugin stores only route/model/mode/providers plus `adaptive`, `sidebar`, `log` and the interface `language`.
 - The plugin's only network calls query the public OpenRouter API to list providers for a model. Routing metadata arrives in the responses of requests DSH already makes.

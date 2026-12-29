@@ -30,7 +30,11 @@ window.__ModuleLoader__.load({
           : match)
     }
 
-    const EN = {
+    // Complete dictionaries for the three interface languages supported by the
+    // plugin. Every key exists in all three so switching language never falls
+    // back to another language (en is the baseline, pt is European Portuguese).
+    const DICTIONARIES = {
+      en: {
       summary: 'Choose which OpenRouter upstream providers serve each model.',
       loading: 'Loading configuration…',
       retry: 'Try again',
@@ -119,6 +123,9 @@ window.__ModuleLoader__.load({
       panelNo: 'no',
       panelNotReported: 'OpenRouter did not report it',
       panelProviderSource: 'Source: OpenRouter API ({source})',
+      sourceApi: 'OpenRouter API',
+      sourceChunk: 'OpenRouter response',
+      sourceMissing: 'not reported',
       panelProviderMissing: 'API did not report the provider; value unknown (never guessed).',
       panelTokens: 'Tokens',
       panelTurn: 'Turn',
@@ -156,69 +163,578 @@ window.__ModuleLoader__.load({
       noticeDismiss: 'Dismiss notice',
       noticeTitle: 'OpenRouter routing',
       panelHidden: 'Warnings hidden until the panel is reopened.',
-    }
-
-    const PT = {
-      ...EN,
+      panelStatus: 'Status',
+      panelRequests: 'Requests',
+      panelModel: 'Model',
+      panelInputTokens: 'input',
+      panelOutputTokens: 'output',
+      defaultPreference: 'default',
+      language: 'Interface language',
+      languageAuto: 'Automatic (follow DeepSeek Harness)',
+      languageHint: 'Applies to the whole plugin: configuration page, sidebar panel, button and notices.',
+      languageSaving: 'Saving language…',
+      languageSaveFailed: 'Could not save the language: {message}',
+      languageNameEn: 'English',
+      languageNameFr: 'Français',
+      languageNamePt: 'Português (Portugal)',
+      warnAutoDisabled: 'OpenRouter adaptive routing was paused for {n} min after {count} consecutive failed requests ({reason}). Requests now go straight through the OpenRouter route. Check the credential, model and providers, or edit the plugin configuration to resume immediately.',
+      warnWriteGuard: 'Large context (~{tokens} est. tokens) has no confirmed warm cache on {slug}; the resend may pay full write cost. Consider compacting/clearing history or using a lighter route for short turns.',
+      warnNoOptionNoAvailable: 'No configured provider is available for {model} (all cooling down or unavailable: {providers}).',
+      warnNoOptionTried: 'No available provider for {model} after trying the configured list ({providers}). Last error: {error}.',
+      warnNoOptionPaidSuffix: 'Trying OpenRouter fallback because paidFallback is enabled.',
+      warnNoOptionDisabledSuffix: 'Paid fallback is disabled; no further request was sent.',
+      warnPaidFallback: 'All configured providers failed or are cooling down; trying OpenRouter fallback (may use a paid provider).',
+      reasonSlowTtft: 'slow first token',
+      reasonSlowTokps: 'slow output speed',
+      reasonFormat: 'format/tool-call failures',
+      reasonError: 'errors',
+      reasonRequest: 'request rejected',
+      reasonOk: 'OK',
+      statusOk: 'OK',
+      statusError: 'error',
+      statusAborted: 'aborted',
+      statusSlowTtft: 'slow first token',
+      statusEmpty: 'empty response',
+      fallbackReasonRuleAllows: 'rule allows OpenRouter fallbacks',
+      fallbackReasonPreviousFailed: 'previous provider failed',
+      fallbackReasonCooldownProbe: 'paused provider probe',
+      fallbackReasonPaidFallback: 'paid OpenRouter fallback',
+      errorInvalidPayload: 'Invalid configuration payload.',
+      errorInvalidLanguage: 'Invalid interface language.',
+      errorNoEditor: 'The configuration editor is not available in this profile.',
+      errorTooLarge: 'The request body is too large.',
+      errorRulesNotArray: 'The rules must be a list.',
+      errorRuleNotObject: 'Rule {n} must be an object.',
+      errorModelRequiredRule: 'Rule {n}: a model is required.',
+      errorInvalidProviderSlug: 'Rule {n}: "{slug}" is not a valid OpenRouter provider identifier.',
+      errorInvalidModelParam: 'Missing or invalid model parameter.',
+      errorCatalogUnavailable: 'The provider catalog is unavailable.',
+      errorProvidersLoadFailed: 'Could not load providers from OpenRouter: {detail}',
+      errorOpenRouterHttp: 'OpenRouter answered HTTP {status}.',
+      errorModelShape: 'The model must look like author/model.',
+      errorNoEndpoints: 'OpenRouter did not return endpoints for this model.',
+      errorNoProviderCatalog: 'OpenRouter did not return a provider catalog.',
+      unknownError: 'unknown',
+      errorAllProvidersFailed: 'all configured providers failed',
+      },
+      fr: {
+      summary: 'Choisit les fournisseurs en amont d’OpenRouter qui servent chaque modèle.',
+      loading: 'Chargement de la configuration…',
+      retry: 'Réessayer',
+      loadFailed: 'Impossible de charger la configuration : {message}',
+      enable: 'Activer le routage',
+      enableHint: 'Une fois désactivé, les requêtes conservent le routage OpenRouter par défaut.',
+      routesEmpty: 'Aucun modèle OpenRouter chat-completions n’a été trouvé. Configurez-en d’abord un dans Paramètres → Modèles : une route dont l’URL de base pointe vers openrouter.ai, avec au moins un modèle.',
+      canSaveFalse: 'Ce profil n’expose pas l’éditeur de configuration ; les modifications ne peuvent donc pas être enregistrées depuis cette page.',
+      rules: 'Routage par modèle',
+      rulesHint: 'La première règle correspondante décide. Un modèle exact est utilisé directement ; * est un joker. Un préfixe comme « deepseek » couvre cet espace de noms. Les règles ne concernent que les modèles déjà configurés sur une route OpenRouter.',
+      model: 'Modèle',
+      modelPlaceholder: 'p. ex. deepseek/deepseek-v4.1-flash-1214 ou deepseek/*',
+      route: 'Route OpenRouter',
+      routeAny: 'N’importe quelle route OpenRouter',
+      mode: 'Mode de routage',
+      modeOnly: 'Uniquement les fournisseurs choisis',
+      modeOrder: 'Préférer dans cet ordre',
+      modeOnlyHint: 'Les requêtes ne partent que vers des fournisseurs qui servent le modèle ; si aucun n’est disponible, la requête échoue. D’autres fournisseurs ne peuvent être utilisés que si la case « fournisseurs alternatifs » est cochée.',
+      modeOrderHint: 'Essaie les fournisseurs choisis dans l’ordre, puis utilise l’option fournisseurs alternatifs ci-dessous.',
+      fallbackOnly: 'Autoriser d’autres fournisseurs si aucun des fournisseurs choisis n’est disponible',
+      fallbackOrder: 'Autoriser d’autres fournisseurs après la liste ordonnée',
+      fallbackNotice: 'Lorsque les alternatives sont autorisées, OpenRouter peut utiliser un autre fournisseur ; cela ne confirme pas quel fournisseur a servi la requête.',
+      providers: 'Fournisseurs en amont',
+      providersNone: 'Aucun fournisseur choisi. Ce modèle reste sur le routage OpenRouter par défaut.',
+      providersHint: 'Envoyé comme préférences de fournisseur OpenRouter. Choisissez un fournisseur entier (par exemple fireworks) ou un point de terminaison précis (par exemple fireworks/spot/flex) ; le point de terminaison choisi doit servir ce modèle.',
+      chooseProvider: 'Choisir un fournisseur…',
+      loadProviders: 'Charger les fournisseurs',
+      refreshProviders: 'Actualiser les fournisseurs',
+      providersLoading: 'Chargement des fournisseurs pour ce modèle…',
+      providersLoaded: '{n} point(s) de terminaison de fournisseur disponible(s) pour ce modèle.',
+      providersEmpty: 'OpenRouter n’a signalé aucun point de terminaison pour ce modèle.',
+      providersError: 'Impossible de charger les fournisseurs : {message}',
+      customSlug: 'Identifiant du fournisseur',
+      customSlugPlaceholder: 'p. ex. deepinfra',
+      add: 'Ajouter',
+      addProvider: 'Ajouter un fournisseur',
+      addProviderHint: 'Choisissez parmi les points de terminaison qui servent ce modèle ou saisissez un identifiant de routage (par exemple deepinfra ou fireworks/spot/flex).',
+      remove: 'Retirer',
+      moveUp: 'Monter',
+      moveDown: 'Descendre',
+      addRule: 'Ajouter une règle',
+      removeRule: 'Supprimer la règle',
+      save: 'Enregistrer',
+      saving: 'Enregistrement…',
+      discard: 'Abandonner les modifications',
+      saved: 'Enregistré.',
+      unsaved: 'Modifications non enregistrées.',
+      saveFailed: 'Échec de l’enregistrement : {message}',
+      ruleN: 'Règle {n}',
+      activeInfo: 'Préférence de fournisseur active pour : {routes}',
+      observed: 'Derniers fournisseurs en amont observés',
+      observedHint: 'Tirés des métadonnées de routage d’OpenRouter sur les requêtes redirigées par ce greffon. Seules les requêtes depuis le démarrage du greffon sont listées.',
+      observedEmpty: 'Aucune requête redirigée observée pour l’instant. Envoyez un message avec un modèle correspondant et cette liste se met à jour automatiquement.',
+      observedServedBy: 'Servi par',
+      observedUnknown: 'OpenRouter n’a pas signalé le fournisseur ayant servi cette requête.',
+      observedPreference: 'Préférence envoyée',
+      observedAttempt: 'Tentative {n}',
+      observedFallbacks: '{n} tentative(s) de routage',
+      observedAt: 'à {time}',
+      observedRoute: 'Route',
+      observedModel: 'Modèle',
+      observedProviderModel: 'Modèle en amont',
+      observedFallbacksAllowed: 'Alternatives autorisées',
+      observedNoFallbacks: 'Sans alternatives',
+      ruleNoMatch: 'Aucun modèle OpenRouter configuré ne correspond à cette règle ; la règle n’a aucun effet.',
+      defaultBadge: 'par défaut actuel',
+      noRulesHint: 'Aucune règle pour l’instant. Ajoutez-en une pour choisir un fournisseur pour un modèle.',
+      notKnownModel: 'Ce modèle ne fait pas partie des modèles configurés listés ici ; les suggestions de fournisseurs ne sont donc pas disponibles. Vous pouvez tout de même saisir un identifiant à la main.',
+      invalidSlug: 'Identifiant de fournisseur invalide : {slug}',
+      providerAlready: 'Fournisseur déjà sélectionné.',
+      modelRequired: 'Chaque règle a besoin d’un modèle avant de pouvoir être enregistrée.',
+      sidebarTitle: 'Routage OpenRouter',
+      sidebarOpen: 'OpenRouter',
+      sidebarTooltip: 'Panneau de routage OpenRouter',
+      panelTitle: 'Routage OpenRouter',
+      panelSubtitle: 'Fournisseur effectif, utilisation, latence et coût. Les valeurs de l’API et les estimations locales sont étiquetées séparément.',
+      panelLoading: 'Chargement de la télémétrie…',
+      panelError: 'Impossible de charger la télémétrie : {message}',
+      panelDisabled: 'Le routage est désactivé dans la configuration du greffon.',
+      panelSafeMode: 'Routage suspendu automatiquement pendant {n} min après des échecs répétés ({message}). Les requêtes passent maintenant directement par la route OpenRouter. Vérifiez l’identifiant, le modèle et les fournisseurs, ou modifiez la configuration du greffon pour reprendre immédiatement.',
+      panelNoData: 'Aucune requête routée pour l’instant. Envoyez un message avec un modèle routé.',
+      panelEffective: 'Fournisseur effectif',
+      panelRequested: 'Fournisseur demandé',
+      panelFallback: 'Bascule',
+      panelYes: 'oui',
+      panelNo: 'non',
+      panelNotReported: 'OpenRouter ne l’a pas signalé',
+      panelProviderSource: 'Source : API OpenRouter ({source})',
+      sourceApi: 'API OpenRouter',
+      sourceChunk: 'réponse OpenRouter',
+      sourceMissing: 'non signalée',
+      panelProviderMissing: 'L’API n’a pas signalé le fournisseur ; valeur inconnue (jamais devinée).',
+      panelTokens: 'Jetons',
+      panelTurn: 'Tour',
+      panelSession: 'Session',
+      panelTokensSpent: 'Jetons dépensés',
+      panelCache: 'Cache touché',
+      panelCacheRatio: 'Cache lu / invite',
+      panelInput: 'entrée non en cache',
+      panelOutput: 'sortie',
+      panelCacheRead: 'cache lu',
+      panelCacheWrite: 'cache écrit',
+      panelTtft: 'TTFT',
+      panelTokSec: 'Vitesse de sortie',
+      panelLatency: 'Latence totale',
+      panelCost: 'Coût (USD)',
+      panelActual: 'Réel (API)',
+      panelEstimated: 'Est. catalogue',
+      panelActualMissing: 'non signalé par l’API',
+      panelEstimatedMissing: 'pas de prix au catalogue',
+      panelLocalNote: 'La TTFT et les tok/s sont des mesures locales d’horloge. Le cache chaud et le « grand contexte » sont des heuristiques locales, pas des garanties d’OpenRouter.',
+      panelCostNote: 'Le coût réel provient de usage.cost d’OpenRouter lorsqu’il est présent. Le coût estimé multiplie les jetons par le prix du catalogue en cache (le prix d’écriture en cache peut manquer et est estimé au prix d’entrée).',
+      panelBreakers: 'En pause (disjoncteur)',
+      panelBreakersEmpty: 'Aucun fournisseur en pause.',
+      panelWarnings: 'Avertissements',
+      panelWarningsEmpty: 'Aucun avertissement.',
+      panelDismiss: 'Masquer',
+      panelBreakerRemaining: '{n} s restantes : {reason}',
+      panelAttempts: '{n} tentative(s)',
+      panelWarm: 'cache chaud (indice local)',
+      panelCold: 'cache froid (indice local)',
+      panelUpdated: 'mis à jour à {time}',
+      panelLogInfo: 'Journal JSONL : {state} (conservé 10 jours)',
+      panelLogOn: 'opt-in activé',
+      panelLogOff: 'désactivé (opt-in)',
+      noticeDismiss: 'Masquer l’avertissement',
+      noticeTitle: 'Routage OpenRouter',
+      panelHidden: 'Avertissements masqués jusqu’à la réouverture du panneau.',
+      panelStatus: 'État',
+      panelRequests: 'Requêtes',
+      panelModel: 'Modèle',
+      panelInputTokens: 'entrée',
+      panelOutputTokens: 'sortie',
+      defaultPreference: 'par défaut',
+      language: 'Langue de l’interface',
+      languageAuto: 'Automatique (suivre DeepSeek Harness)',
+      languageHint: 'S’applique à tout le greffon : page de configuration, panneau latéral, bouton et avertissements.',
+      languageSaving: 'Enregistrement de la langue…',
+      languageSaveFailed: 'Impossible d’enregistrer la langue : {message}',
+      languageNameEn: 'English',
+      languageNameFr: 'Français',
+      languageNamePt: 'Português (Portugal)',
+      warnAutoDisabled: 'Le routage adaptatif OpenRouter a été suspendu pendant {n} min après {count} requêtes échouées consécutives ({reason}). Les requêtes passent maintenant directement par la route OpenRouter. Vérifiez l’identifiant, le modèle et les fournisseurs, ou modifiez la configuration du greffon pour reprendre immédiatement.',
+      warnWriteGuard: 'Le grand contexte (~{tokens} jetons estimés) n’a pas de cache chaud confirmé sur {slug} ; le renvoi peut coûter le prix complet d’écriture. Pensez à compacter/vider l’historique ou à utiliser une route plus légère pour les tours courts.',
+      warnNoOptionNoAvailable: 'Aucun fournisseur configuré n’est disponible pour {model} (tous en pause ou indisponibles : {providers}).',
+      warnNoOptionTried: 'Aucun fournisseur disponible pour {model} après avoir essayé la liste configurée ({providers}). Dernière erreur : {error}.',
+      warnNoOptionPaidSuffix: 'Tentative de bascule OpenRouter car paidFallback est activé.',
+      warnNoOptionDisabledSuffix: 'La bascule payante est désactivée ; aucune autre requête n’a été envoyée.',
+      warnPaidFallback: 'Tous les fournisseurs configurés ont échoué ou sont en pause ; tentative de bascule OpenRouter (peut utiliser un fournisseur payant).',
+      reasonSlowTtft: 'premier jeton lent',
+      reasonSlowTokps: 'vitesse de sortie lente',
+      reasonFormat: 'échecs de format/appels d’outils',
+      reasonError: 'erreurs',
+      reasonRequest: 'requête rejetée',
+      reasonOk: 'OK',
+      statusOk: 'OK',
+      statusError: 'erreur',
+      statusAborted: 'annulé',
+      statusSlowTtft: 'premier jeton lent',
+      statusEmpty: 'réponse vide',
+      fallbackReasonRuleAllows: 'la règle autorise les bascules OpenRouter',
+      fallbackReasonPreviousFailed: 'le fournisseur précédent a échoué',
+      fallbackReasonCooldownProbe: 'essai d’un fournisseur en pause',
+      fallbackReasonPaidFallback: 'bascule payante OpenRouter',
+      errorInvalidPayload: 'Données de configuration invalides.',
+      errorInvalidLanguage: 'Langue d’interface invalide.',
+      errorNoEditor: 'L’éditeur de configuration n’est pas disponible dans ce profil.',
+      errorTooLarge: 'Le corps de la requête est trop volumineux.',
+      errorRulesNotArray: 'Les règles doivent être une liste.',
+      errorRuleNotObject: 'La règle {n} doit être un objet.',
+      errorModelRequiredRule: 'Règle {n} : un modèle est obligatoire.',
+      errorInvalidProviderSlug: 'Règle {n} : « {slug} » n’est pas un identifiant de fournisseur OpenRouter valide.',
+      errorInvalidModelParam: 'Paramètre de modèle manquant ou invalide.',
+      errorCatalogUnavailable: 'Le catalogue des fournisseurs est indisponible.',
+      errorProvidersLoadFailed: 'Impossible de charger les fournisseurs depuis OpenRouter : {detail}',
+      errorOpenRouterHttp: 'OpenRouter a répondu HTTP {status}.',
+      errorModelShape: 'Le modèle doit avoir la forme auteur/modèle.',
+      errorNoEndpoints: 'OpenRouter n’a pas renvoyé de points de terminaison pour ce modèle.',
+      errorNoProviderCatalog: 'OpenRouter n’a pas renvoyé de catalogue de fournisseurs.',
+      unknownError: 'inconnu',
+      errorAllProvidersFailed: 'tous les fournisseurs configurés ont échoué',
+      },
+      pt: {
+      summary: 'Escolhe os provedores upstream do OpenRouter que servem cada modelo.',
+      loading: 'A carregar a configuração…',
+      retry: 'Tentar novamente',
+      loadFailed: 'Não foi possível carregar a configuração: {message}',
+      enable: 'Ativar roteamento',
+      enableHint: 'Quando desativado, os pedidos mantêm o roteamento padrão do OpenRouter.',
+      routesEmpty: 'Não foi encontrado nenhum modelo OpenRouter de chat-completions. Configura primeiro um em Definições → Modelos: uma rota cujo URL base aponte para openrouter.ai, com pelo menos um modelo.',
+      canSaveFalse: 'Este perfil não expõe o editor de configuração, pelo que as alterações não podem ser guardadas a partir desta página.',
+      rules: 'Roteamento por modelo',
+      rulesHint: 'A primeira regra que corresponder decide. Um modelo exato usa-se diretamente; * é um wildcard. Um prefixo como "deepseek" abrange esse espaço de nomes. As regras só afetam modelos já configurados numa rota OpenRouter.',
+      model: 'Modelo',
+      modelPlaceholder: 'ex.: deepseek/deepseek-v4.1-flash-1214 ou deepseek/*',
+      route: 'Rota OpenRouter',
+      routeAny: 'Qualquer rota OpenRouter',
+      mode: 'Modo de roteamento',
+      modeOnly: 'Apenas os provedores escolhidos',
+      modeOrder: 'Preferir por esta ordem',
+      modeOnlyHint: 'Os pedidos seguem apenas para provedores que servem o modelo; se nenhum puder, o pedido falha. Outros provedores só podem ser usados quando a caixa de provedores alternativos está assinalada.',
+      modeOrderHint: 'Tenta os provedores escolhidos por ordem e depois usa a opção de provedores alternativos abaixo.',
+      fallbackOnly: 'Permitir outros provedores se nenhum dos escolhidos estiver disponível',
+      fallbackOrder: 'Permitir outros provedores depois da lista ordenada',
+      fallbackNotice: 'Ao permitir alternativas, o OpenRouter pode usar outro provedor; isto não confirma qual provedor serviu o pedido.',
+      providers: 'Provedores upstream',
+      providersNone: 'Nenhum escolhido. Este modelo fica no roteamento padrão do OpenRouter.',
+      providersHint: 'Enviado como preferências de provedor do OpenRouter. Escolhe um provedor inteiro (por exemplo fireworks) ou um endpoint específico (por exemplo fireworks/spot/flex); o endpoint escolhido tem de servir este modelo.',
+      chooseProvider: 'Escolher um provedor…',
+      loadProviders: 'Carregar provedores',
+      refreshProviders: 'Atualizar provedores',
+      providersLoading: 'A carregar provedores para este modelo…',
+      providersLoaded: '{n} endpoint(s) de provedor disponíveis para este modelo.',
+      providersEmpty: 'O OpenRouter não indicou endpoints para este modelo.',
+      providersError: 'Não foi possível carregar os provedores: {message}',
+      customSlug: 'Identificador do provedor',
+      customSlugPlaceholder: 'ex.: deepinfra',
+      add: 'Adicionar',
+      addProvider: 'Adicionar provedor',
+      addProviderHint: 'Escolhe um dos endpoints que servem este modelo ou escreve um slug de roteamento (por exemplo deepinfra ou fireworks/spot/flex).',
+      remove: 'Remover',
+      moveUp: 'Mover para cima',
+      moveDown: 'Mover para baixo',
+      addRule: 'Adicionar regra',
+      removeRule: 'Remover regra',
+      save: 'Guardar',
+      saving: 'A guardar…',
+      discard: 'Descartar alterações',
+      saved: 'Guardado.',
+      unsaved: 'Alterações não guardadas.',
+      saveFailed: 'Falha ao guardar: {message}',
+      ruleN: 'Regra {n}',
+      activeInfo: 'Preferência de provedor ativa para: {routes}',
+      observed: 'Últimos provedores upstream observados',
+      observedHint: 'Obtidos dos metadados de encaminhamento do OpenRouter nos pedidos encaminhados por este plugin. Só são listados pedidos desde que o plugin arrancou.',
+      observedEmpty: 'Ainda não foi observado nenhum pedido encaminhado. Envia uma mensagem com um modelo correspondente e esta lista atualiza-se automaticamente.',
+      observedServedBy: 'Servido por',
+      observedUnknown: 'O OpenRouter não indicou o provedor que serviu este pedido.',
+      observedPreference: 'Preferência enviada',
+      observedAttempt: 'Tentativa {n}',
+      observedFallbacks: '{n} tentativa(s) de encaminhamento',
+      observedAt: 'às {time}',
+      observedRoute: 'Rota',
+      observedModel: 'Modelo',
+      observedProviderModel: 'Modelo upstream',
+      observedFallbacksAllowed: 'Alternativas permitidas',
+      observedNoFallbacks: 'Sem alternativas',
+      ruleNoMatch: 'Nenhum modelo OpenRouter configurado corresponde a esta regra; a regra não tem efeito.',
+      defaultBadge: 'padrão atual',
+      noRulesHint: 'Ainda não há regras. Adiciona uma para escolher um provedor para um modelo.',
+      notKnownModel: 'Este modelo não é um dos modelos configurados listados aqui, pelo que as sugestões de provedores não estão disponíveis. Ainda podes escrever um slug à mão.',
+      invalidSlug: 'Identificador de provedor inválido: {slug}',
+      providerAlready: 'Provedor já selecionado.',
+      modelRequired: 'Todas as regras precisam de um modelo antes de serem guardadas.',
       sidebarTitle: 'Roteamento OpenRouter',
       sidebarOpen: 'OpenRouter',
       sidebarTooltip: 'Painel de roteamento OpenRouter',
       panelTitle: 'Roteamento OpenRouter',
-      panelSubtitle: 'Provedor efetivo, uso, latência e custo. Valores da API e estimativas locais são rotulados separadamente.',
+      panelSubtitle: 'Provedor efetivo, utilização, latência e custo. Os valores da API e as estimativas locais são identificados separadamente.',
       panelLoading: 'A carregar telemetria…',
       panelError: 'Não foi possível carregar a telemetria: {message}',
       panelDisabled: 'O roteamento está desativado na configuração do plugin.',
-      panelSafeMode: 'Roteamento suspenso automaticamente durante {n} min após falhas repetidas ({message}). Os pedidos seguem agora directamente pela rota OpenRouter. Verifica a credencial, o modelo e os provedores, ou edita a configuração do plugin para retomar já.',
-      panelNoData: 'Ainda não há pedido roteado. Envia uma mensagem com um modelo roteado.',
+      panelSafeMode: 'Roteamento suspenso automaticamente durante {n} min após falhas repetidas ({message}). Os pedidos seguem agora diretamente pela rota OpenRouter. Verifica a credencial, o modelo e os provedores, ou edita a configuração do plugin para retomar já.',
+      panelNoData: 'Ainda não há nenhum pedido roteado. Envia uma mensagem com um modelo roteado.',
       panelEffective: 'Provedor efetivo',
       panelRequested: 'Provedor pedido',
-      panelFallback: 'Fallback',
+      panelFallback: 'Alternativa',
       panelYes: 'sim',
       panelNo: 'não',
-      panelNotReported: 'O OpenRouter não informou',
-      panelProviderSource: 'Fonte: API OpenRouter ({source})',
-      panelProviderMissing: 'A API não informou o provedor; valor desconhecido (nunca inferido).',
+      panelNotReported: 'O OpenRouter não indicou',
+      panelProviderSource: 'Fonte: API do OpenRouter ({source})',
+      sourceApi: 'API do OpenRouter',
+      sourceChunk: 'resposta do OpenRouter',
+      sourceMissing: 'não indicada',
+      panelProviderMissing: 'A API não indicou o provedor; valor desconhecido (nunca inferido).',
       panelTokens: 'Tokens',
       panelTurn: 'Turno',
       panelSession: 'Sessão',
       panelTokensSpent: 'Tokens gastos',
-      panelCache: 'Cache hit',
-      panelCacheRatio: 'Cache lido / prompt',
+      panelCache: 'Acertos na cache',
+      panelCacheRatio: 'Cache lida / prompt',
       panelInput: 'entrada sem cache',
       panelOutput: 'saída',
-      panelCacheRead: 'cache lido',
-      panelCacheWrite: 'cache escrito',
+      panelCacheRead: 'cache lida',
+      panelCacheWrite: 'cache escrita',
       panelTtft: 'TTFT',
       panelTokSec: 'Velocidade de saída',
       panelLatency: 'Latência total',
       panelCost: 'Custo (USD)',
       panelActual: 'Real (API)',
       panelEstimated: 'Est. catálogo',
-      panelActualMissing: 'não informado pela API',
+      panelActualMissing: 'não indicado pela API',
       panelEstimatedMissing: 'sem preço no catálogo',
       panelLocalNote: 'TTFT e tok/s são medições locais de relógio. Cache quente e "contexto grande" são heurísticas locais, não garantias do OpenRouter.',
-      panelCostNote: 'O custo real vem de usage.cost do OpenRouter quando presente. O custo estimado multiplica os tokens pelo preço do catálogo em cache (se falta preço de escrita de cache, usa o preço de entrada).',
-      panelBreakers: 'Em cooldown (circuit breaker)',
-      panelBreakersEmpty: 'Nenhum provedor em cooldown.',
+      panelCostNote: 'O custo real vem de usage.cost do OpenRouter quando presente. O custo estimado multiplica os tokens pelo preço do catálogo em cache (se faltar o preço de escrita de cache, é estimado ao preço de entrada).',
+      panelBreakers: 'Em pausa (disjuntor)',
+      panelBreakersEmpty: 'Nenhum provedor em pausa.',
       panelWarnings: 'Avisos',
       panelWarningsEmpty: 'Sem avisos.',
       panelDismiss: 'Dispensar',
       panelBreakerRemaining: 'faltam {n}s: {reason}',
       panelAttempts: '{n} tentativa(s)',
-      panelWarm: 'cache quente (pista local)',
-      panelCold: 'cache fria (pista local)',
-      panelUpdated: 'atualizado {time}',
-      panelLogInfo: 'Log JSONL: {state} (retenção 10 dias)',
+      panelWarm: 'cache quente (indício local)',
+      panelCold: 'cache fria (indício local)',
+      panelUpdated: 'atualizado às {time}',
+      panelLogInfo: 'Registo JSONL: {state} (retenção 10 dias)',
       panelLogOn: 'opt-in ativo',
       panelLogOff: 'desligado (opt-in)',
       noticeDismiss: 'Dispensar aviso',
       noticeTitle: 'Roteamento OpenRouter',
-      panelHidden: 'Avisos ocultos até reabrir o painel.',
+      panelHidden: 'Avisos ocultos até o painel ser reaberto.',
+      panelStatus: 'Estado',
+      panelRequests: 'Pedidos',
+      panelModel: 'Modelo',
+      panelInputTokens: 'entrada',
+      panelOutputTokens: 'saída',
+      defaultPreference: 'padrão',
+      language: 'Idioma da interface',
+      languageAuto: 'Automático (seguir o DeepSeek Harness)',
+      languageHint: 'Aplica-se a todo o plugin: página de configuração, painel lateral, botão e avisos.',
+      languageSaving: 'A guardar o idioma…',
+      languageSaveFailed: 'Não foi possível guardar o idioma: {message}',
+      languageNameEn: 'English',
+      languageNameFr: 'Français',
+      languageNamePt: 'Português (Portugal)',
+      warnAutoDisabled: 'O roteamento adaptativo do OpenRouter foi suspenso durante {n} min após {count} pedidos falhados consecutivos ({reason}). Os pedidos seguem agora diretamente pela rota OpenRouter. Verifica a credencial, o modelo e os provedores, ou edita a configuração do plugin para retomar já.',
+      warnWriteGuard: 'O contexto grande (~{tokens} tokens estimados) não tem cache quente confirmada em {slug}; o reenvio pode custar o preço total de escrita. Considera compactar/limpar o histórico ou usar uma rota mais leve para turnos curtos.',
+      warnNoOptionNoAvailable: 'Nenhum provedor configurado está disponível para {model} (todos em pausa ou indisponíveis: {providers}).',
+      warnNoOptionTried: 'Nenhum provedor disponível para {model} depois de tentar a lista configurada ({providers}). Último erro: {error}.',
+      warnNoOptionPaidSuffix: 'A tentar a alternativa do OpenRouter porque paidFallback está ativado.',
+      warnNoOptionDisabledSuffix: 'A alternativa paga está desativada; não foi enviado mais nenhum pedido.',
+      warnPaidFallback: 'Todos os provedores configurados falharam ou estão em pausa; a tentar a alternativa do OpenRouter (pode usar um provedor pago).',
+      reasonSlowTtft: 'primeiro token lento',
+      reasonSlowTokps: 'velocidade de saída lenta',
+      reasonFormat: 'falhas de formato/chamadas de ferramentas',
+      reasonError: 'erros',
+      reasonRequest: 'pedido rejeitado',
+      reasonOk: 'OK',
+      statusOk: 'OK',
+      statusError: 'erro',
+      statusAborted: 'cancelado',
+      statusSlowTtft: 'primeiro token lento',
+      statusEmpty: 'resposta vazia',
+      fallbackReasonRuleAllows: 'a regra permite alternativas do OpenRouter',
+      fallbackReasonPreviousFailed: 'o provedor anterior falhou',
+      fallbackReasonCooldownProbe: 'sondagem a provedor em pausa',
+      fallbackReasonPaidFallback: 'alternativa paga do OpenRouter',
+      errorInvalidPayload: 'Carga de configuração inválida.',
+      errorInvalidLanguage: 'Idioma de interface inválido.',
+      errorNoEditor: 'O editor de configuração não está disponível neste perfil.',
+      errorTooLarge: 'O corpo do pedido é demasiado grande.',
+      errorRulesNotArray: 'As regras têm de ser uma lista.',
+      errorRuleNotObject: 'A regra {n} tem de ser um objeto.',
+      errorModelRequiredRule: 'Regra {n}: é obrigatório indicar um modelo.',
+      errorInvalidProviderSlug: 'Regra {n}: "{slug}" não é um identificador de provedor OpenRouter válido.',
+      errorInvalidModelParam: 'Parâmetro de modelo em falta ou inválido.',
+      errorCatalogUnavailable: 'O catálogo de provedores não está disponível.',
+      errorProvidersLoadFailed: 'Não foi possível carregar os provedores do OpenRouter: {detail}',
+      errorOpenRouterHttp: 'O OpenRouter respondeu HTTP {status}.',
+      errorModelShape: 'O modelo tem de ter o formato autor/modelo.',
+      errorNoEndpoints: 'O OpenRouter não devolveu endpoints para este modelo.',
+      errorNoProviderCatalog: 'O OpenRouter não devolveu um catálogo de provedores.',
+      unknownError: 'desconhecido',
+      errorAllProvidersFailed: 'todos os provedores configurados falharam',
+      },
+    }
+    const LANG_STORAGE_KEY = 'dsh-openrouter-routing:language'
+    const LANG_PREFERENCE = { auto: '', en: 'en', fr: 'fr', pt: 'pt' }
+    const LANGUAGE_PATH = '/api/openrouter-routing/language'
+
+    function normalizeLanguage(value) {
+      return Object.prototype.hasOwnProperty.call(LANG_PREFERENCE, value) ? value : 'auto'
     }
 
-    // The plugin UI is English. Reuse the English baseline for the required zh
-    // baseline too; `PT` is an alias so the fallback path is English as well.
-    const ZH = EN
+    // The plugin's own language choice. It is stored in the plugin
+    // configuration (config.language) and mirrored to localStorage so a reload
+    // keeps the selection visible before the host state arrives and so the
+    // sidebar footer button and right panel render in the chosen language too.
+    let currentLanguage = 'auto'
+    let currentHostLocale = ''
+    let pendingLanguageRequest = 0
+    const languageListeners = new Set()
+
+    function effectiveLocale() {
+      if (currentLanguage === 'en' || currentLanguage === 'fr' || currentLanguage === 'pt') return currentLanguage
+      const host = String(currentHostLocale || '').toLowerCase()
+      if (host.startsWith('fr')) return 'fr'
+      if (host === 'pt' || host.startsWith('pt-')) return 'pt'
+      return 'en'
+    }
+
+    function notifyLanguage() {
+      for (const listener of [...languageListeners]) {
+        try { listener() } catch { /* ignore */ }
+      }
+    }
+
+    function setLanguagePreference(value) {
+      const next = normalizeLanguage(value)
+      currentLanguage = next
+      try {
+        if (typeof localStorage !== 'undefined') {
+          if (next === 'auto') localStorage.removeItem(LANG_STORAGE_KEY)
+          else localStorage.setItem(LANG_STORAGE_KEY, next)
+        }
+      } catch { /* ignore */ }
+      notifyLanguage()
+    }
+
+    function setHostLocale(value) {
+      const next = typeof value === 'string' ? value : ''
+      if (next === currentHostLocale) return
+      currentHostLocale = next
+      notifyLanguage()
+    }
+
+    // Adopt the language stored in the plugin config unless a newer choice
+    // from the user is still being saved.
+    function adoptServerLanguage(value) {
+      if (pendingLanguageRequest !== 0) return
+      if (typeof value !== 'string') return
+      const next = normalizeLanguage(value)
+      if (next !== currentLanguage) setLanguagePreference(next)
+    }
+
+    function translate(locale, key, params) {
+      const dict = DICTIONARIES[locale] || DICTIONARIES.en
+      const template = Object.prototype.hasOwnProperty.call(dict, key)
+        ? dict[key]
+        : (Object.prototype.hasOwnProperty.call(DICTIONARIES.en, key) ? DICTIONARIES.en[key] : key)
+      return fmt(template, params)
+    }
+
+    function usePluginT() {
+      const [, setRevision] = useState(0)
+      useEffect(() => {
+        const listener = () => setRevision((value) => value + 1)
+        languageListeners.add(listener)
+        return () => { languageListeners.delete(listener) }
+      }, [])
+      return useCallback((key, params) => translate(effectiveLocale(), key, params), [])
+    }
+
+    // Map a diagnostic key or raw message coming from the Host to the active language.
+    function translateDiagnostic(t, code, fallbackMessage, params) {
+      const key = typeof code === 'string' ? code : ''
+      const message = typeof fallbackMessage === 'string' ? fallbackMessage : ''
+      let values = params
+      if (key === 'errorProvidersLoadFailed' && (values === undefined || values === null || values.detail === undefined)) {
+        values = { detail: message.replace(/^could not load providers from OpenRouter:\s*/i, '') }
+      }
+      if (key.length > 0 && key !== 'error') {
+        const shown = t(key, values !== undefined && values !== null ? values : {})
+        if (shown !== key) return shown
+      }
+      return message
+    }
+
+    function warningText(t, warning) {
+      if (warning === null || typeof warning !== 'object') return ''
+      if (warning.kind === 'auto-disabled') {
+        return t('warnAutoDisabled', {
+          n: warning.n ?? 10,
+          count: warning.count ?? 3,
+          reason: translateDiagnostic(t, warning.reasonCode, warning.reason ?? ''),
+        })
+      }
+      if (warning.kind === 'write-guard') {
+        return t('warnWriteGuard', { tokens: warning.estimatedPromptTokens ?? '', slug: warning.provider ?? '' })
+      }
+      if (warning.kind === 'no-option') {
+        const triedText = Array.isArray(warning.tried) ? warning.tried.join(', ') : String(warning.tried ?? '')
+        const base = warning.attempted === 0
+          ? t('warnNoOptionNoAvailable', { model: warning.model ?? '', providers: triedText })
+          : t('warnNoOptionTried', { model: warning.model ?? '', providers: triedText, error: warning.lastError ?? t('unknownError') })
+        return `${base} ${warning.paidFallback ? t('warnNoOptionPaidSuffix') : t('warnNoOptionDisabledSuffix')}`
+      }
+      if (warning.kind === 'paid-fallback') {
+        return t('warnPaidFallback')
+      }
+      return String(warning.message ?? warning.kind ?? '')
+    }
+
+    function statusTextFor(t, status) {
+      if (typeof status !== 'string' || status.length === 0) return '—'
+      const key = {
+        ok: 'statusOk', error: 'statusError', aborted: 'statusAborted',
+        'slow-ttft': 'statusSlowTtft', empty: 'statusEmpty',
+      }[status]
+      return key !== undefined ? t(key) : status
+    }
+
+    function providerSourceText(t, source) {
+      if (source === 'api') return t('sourceApi')
+      if (source === 'chunk') return t('sourceChunk')
+      if (source === 'missing') return t('sourceMissing')
+      return String(source ?? '')
+    }
+
+    function breakerReasonText(t, reason) {
+      const key = {
+        'slow-ttft': 'reasonSlowTtft', 'slow-tokps': 'reasonSlowTokps',
+        format: 'reasonFormat', error: 'reasonError', request: 'reasonRequest', ok: 'reasonOk',
+      }[reason]
+      return key !== undefined ? t(key) : String(reason ?? '')
+    }
+
+    function fallbackReasonText(t, reason) {
+      if (typeof reason !== 'string' || reason.length === 0) return ''
+      if (reason === 'rule-allows-openrouter-fallbacks') return t('fallbackReasonRuleAllows')
+      if (reason === 'cooldown-probe') return t('fallbackReasonCooldownProbe')
+      if (reason.startsWith('previous-provider-failed:')) {
+        return `${t('fallbackReasonPreviousFailed')}: ${reason.slice('previous-provider-failed:'.length)}`
+      }
+      if (reason.startsWith('paid-fallback:')) return `${t('fallbackReasonPaidFallback')}: ${reason.slice('paid-fallback:'.length)}`
+      return reason
+    }
 
     const css = [
       '.orrt-form{display:flex;flex-direction:column;min-width:0}',
@@ -322,10 +838,12 @@ window.__ModuleLoader__.load({
         data = {}
       }
       if (!response.ok) {
-        const message = data !== null && typeof data === 'object' && typeof data.error === 'string'
+        const error = new Error(data !== null && typeof data === 'object' && typeof data.error === 'string'
           ? data.error
-          : `HTTP ${response.status}${text.length > 0 ? `: ${text.slice(0, 160)}` : ''}`
-        throw new Error(message)
+          : `HTTP ${response.status}${text.length > 0 ? `: ${text.slice(0, 160)}` : ''}`)
+        if (data !== null && typeof data === 'object' && typeof data.errorCode === 'string') error.code = data.errorCode
+        if (data !== null && typeof data === 'object' && data.errorParams !== null && typeof data.errorParams === 'object') error.params = data.errorParams
+        throw error
       }
       return data
     }
@@ -413,13 +931,20 @@ window.__ModuleLoader__.load({
     }
 
     function BundleConfigView(props) {
-      const t = useCallback((key, params) => {
-        if (typeof props.t === 'function') return props.t(key, params)
-        return fmt(PT[key] !== undefined ? PT[key] : key, params)
-      }, [props.t])
+      const t = usePluginT()
+      const [language, setLanguage] = useState(() => normalizeLanguage(currentLanguage))
+      const [languageSaving, setLanguageSaving] = useState(false)
+      const [languageError, setLanguageError] = useState('')
+      useEffect(() => {
+        const listener = () => setLanguage(normalizeLanguage(currentLanguage))
+        languageListeners.add(listener)
+        return () => { languageListeners.delete(listener) }
+      }, [])
 
       const [phase, setPhase] = useState('loading')
       const [loadError, setLoadError] = useState('')
+      const [loadErrorCode, setLoadErrorCode] = useState('')
+      const [loadErrorParams, setLoadErrorParams] = useState(undefined)
       const [enabled, setEnabled] = useState(true)
       const [rules, setRules] = useState([])
       const [routes, setRoutes] = useState([])
@@ -453,17 +978,24 @@ window.__ModuleLoader__.load({
         setCanSave(data !== null && typeof data === 'object' && data.canSave !== false)
         setSavedSnapshot({ enabled: nextEnabled, rules: nextRules.map(cleanRule) })
         setSavedKey(snapshotOf(nextEnabled, nextRules))
+        if (data !== null && typeof data === 'object' && typeof data.language === 'string') {
+          adoptServerLanguage(data.language)
+          setLanguage(normalizeLanguage(currentLanguage))
+        }
       }, [])
 
       const load = useCallback(async () => {
         setPhase('loading')
         setLoadError('')
+        setLoadErrorCode('')
+        setLoadErrorParams(undefined)
         try {
           const data = await requestJson(API_STATE)
           applyServerState(data)
           setPhase('ready')
         } catch (error) {
           setLoadError(error instanceof Error ? error.message : String(error))
+          setLoadErrorCode(error instanceof Error && typeof error.code === 'string' ? error.code : '')
           setPhase('error')
         }
       }, [applyServerState])
@@ -544,11 +1076,17 @@ window.__ModuleLoader__.load({
                 name: typeof provider.name === 'string' && provider.name.length > 0 ? provider.name : provider.slug,
               }))
             : []
-          setCatalogs((prev) => ({ ...prev, [model]: { loading: false, error: '', providers } }))
+          setCatalogs((prev) => ({ ...prev, [model]: { loading: false, error: '', errorCode: '', errorParams: undefined, providers } }))
         } catch (error) {
           setCatalogs((prev) => ({
             ...prev,
-            [model]: { loading: false, error: error instanceof Error ? error.message : String(error), providers: prev[model]?.providers },
+            [model]: {
+              loading: false,
+              error: error instanceof Error ? error.message : String(error),
+              errorCode: error instanceof Error && typeof error.code === 'string' ? error.code : '',
+              errorParams: error instanceof Error ? error.params : undefined,
+              providers: prev[model]?.providers,
+            },
           }))
         }
       }, [])
@@ -643,7 +1181,8 @@ window.__ModuleLoader__.load({
           applyServerState(data)
           setStatus({ kind: 'ok', key: 'saved' })
         } catch (error) {
-          setStatus({ kind: 'error', key: 'saveFailed', params: { message: error instanceof Error ? error.message : String(error) } })
+          const detail = translateDiagnostic(t, error instanceof Error ? error.code : '', error instanceof Error ? error.message : String(error), error instanceof Error ? error.params : undefined)
+          setStatus({ kind: 'error', key: 'saveFailed', params: { message: detail } })
         } finally {
           setSaving(false)
         }
@@ -656,6 +1195,35 @@ window.__ModuleLoader__.load({
         setStatus({ kind: 'idle' })
       }
 
+      const changeLanguage = async (value) => {
+        const next = normalizeLanguage(value)
+        const previous = normalizeLanguage(currentLanguage)
+        pendingLanguageRequest += 1
+        setLanguage(next)
+        setLanguagePreference(next)
+        setLanguageError('')
+        setLanguageSaving(true)
+        try {
+          const data = await requestJson(LANGUAGE_PATH, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ language: next }),
+          })
+          const saved = data !== null && typeof data === 'object' && typeof data.language === 'string'
+            ? normalizeLanguage(data.language)
+            : next
+          setLanguage(saved)
+          setLanguagePreference(saved)
+        } catch (error) {
+          setLanguage(previous)
+          setLanguagePreference(previous)
+          setLanguageError(translateDiagnostic(t, error instanceof Error ? error.code : '', error instanceof Error ? error.message : String(error), error instanceof Error ? error.params : undefined))
+        } finally {
+          pendingLanguageRequest = Math.max(0, pendingLanguageRequest - 1)
+          setLanguageSaving(false)
+        }
+      }
+
       if (props.view === 'summary') return t('summary')
 
       if (phase === 'loading') {
@@ -665,7 +1233,7 @@ window.__ModuleLoader__.load({
 
       if (phase === 'error') {
         return h('div', { className: 'orrt-form' },
-          h('p', { className: 'orrt-hint orrt-warn', role: 'alert' }, t('loadFailed', { message: loadError })),
+          h('p', { className: 'orrt-hint orrt-warn', role: 'alert' }, t('loadFailed', { message: translateDiagnostic(t, loadErrorCode, loadError, loadErrorParams) })),
           h('button', { type: 'button', className: 'orrt-retry', onClick: () => { void load() } }, t('retry')))
       }
 
@@ -690,7 +1258,7 @@ window.__ModuleLoader__.load({
           ? []
           : (Array.isArray(preference.only) ? preference.only : Array.isArray(preference.order) ? preference.order : [])
         const time = Number.isFinite(observation.observedAt)
-          ? new Date(observation.observedAt).toLocaleTimeString()
+          ? new Date(observation.observedAt).toLocaleTimeString(effectiveLocale() === 'pt' ? 'pt-PT' : effectiveLocale())
           : ''
         return h('div', { key: `${observation.route}\u0000${observation.model}\u0000${index}`, className: 'orrt-obsItem' },
           h('div', { className: 'orrt-obsHead' },
@@ -711,7 +1279,7 @@ window.__ModuleLoader__.load({
           preferenceSlugs.length > 0 || preference !== null
             ? h('div', { className: 'orrt-obsMeta' },
               h('span', null, `${t('observedPreference')}: `,
-                h('code', null, preferenceSlugs.join(', ') || 'default')),
+                h('code', null, preferenceSlugs.join(', ') || t('defaultPreference'))),
               preference !== null && typeof preference.allow_fallbacks === 'boolean'
                 ? h('span', null, preference.allow_fallbacks ? t('observedFallbacksAllowed') : t('observedNoFallbacks'))
                 : null)
@@ -858,7 +1426,7 @@ window.__ModuleLoader__.load({
               ? h('span', { className: 'orrt-hint' }, t('providersLoading'))
               : null,
             catalog !== undefined && catalog.loading !== true && catalog.error
-              ? h('span', { className: 'orrt-hint orrt-warn', role: 'alert' }, t('providersError', { message: catalog.error }))
+              ? h('span', { className: 'orrt-hint orrt-warn', role: 'alert' }, t('providersError', { message: translateDiagnostic(t, catalog.errorCode, catalog.error, catalog.errorParams) }))
               : null,
             catalog !== undefined && catalog.loading !== true && !catalog.error && Array.isArray(catalog.providers)
               ? h('span', { className: 'orrt-hint' },
@@ -909,6 +1477,19 @@ window.__ModuleLoader__.load({
       }
 
       return h('div', { className: 'orrt-form' },
+        h('div', { className: 'orrt-field' },
+          h('label', { className: 'orrt-subfield' },
+            h('span', null, t('language')),
+            h('select', {
+              className: 'orrt-select', value: language, disabled: !canSave || saving || languageSaving,
+              'aria-label': t('language'),
+              onChange: (event) => { void changeLanguage(event.target.value) },
+            },
+            h('option', { value: 'auto' }, t('languageAuto')),
+            h('option', { value: 'en' }, t('languageNameEn')),
+            h('option', { value: 'fr' }, t('languageNameFr')),
+            h('option', { value: 'pt' }, t('languageNamePt')))),
+          h('span', { className: 'orrt-hint' }, languageError.length > 0 ? t('languageSaveFailed', { message: languageError }) : t('languageHint'))),
         h('div', { className: 'orrt-field' },
           h('div', { className: 'orrt-switchRow' },
             h('button', {
@@ -963,7 +1544,7 @@ window.__ModuleLoader__.load({
     }
 
     function useTelemetry(sessionId) {
-      const [data, setData] = useState({ phase: 'loading', value: null, error: '' })
+      const [data, setData] = useState({ phase: 'loading', value: null, error: '', errorCode: '', errorParams: undefined })
       useEffect(() => {
         let cancelled = false
         const load = async () => {
@@ -971,13 +1552,20 @@ window.__ModuleLoader__.load({
             const query = typeof sessionId === 'string' && sessionId.length > 0
               ? `?session=${encodeURIComponent(sessionId)}` : ''
             const value = await requestJson(`${API_STATE}${query}`)
-            if (!cancelled) setData({ phase: 'ready', value, error: '' })
+            if (!cancelled) {
+              setData({ phase: 'ready', value, error: '', errorCode: '', errorParams: undefined })
+              if (value !== null && typeof value === 'object' && typeof value.language === 'string') {
+                adoptServerLanguage(value.language)
+              }
+            }
           } catch (error) {
             if (!cancelled) {
               setData((prev) => ({
                 phase: prev.value !== null ? 'ready' : 'error',
                 value: prev.value,
                 error: error instanceof Error ? error.message : String(error),
+                errorCode: error instanceof Error && typeof error.code === 'string' ? error.code : '',
+                errorParams: error instanceof Error ? error.params : undefined,
               }))
             }
           }
@@ -1027,26 +1615,23 @@ window.__ModuleLoader__.load({
         ? safe.cacheReadTokens / (safe.cacheReadTokens + safe.inputTokens + safe.cacheWriteTokens) : null
       return h('div', { className: 'orrt-panelCard', key: label },
         h('span', { className: 'orrt-panelSection' }, `${label} — ${t('panelTokensSpent')}`),
-        Row(t('panelTokens'), `${fmtInt(safe?.inputTokens)} in + ${fmtInt(safe?.outputTokens)} out`),
+        Row(t('panelTokens'), `${fmtInt(safe?.inputTokens)} ${t('panelInputTokens')} + ${fmtInt(safe?.outputTokens)} ${t('panelOutputTokens')}`),
         Row(t('panelCacheRead'), fmtInt(safe?.cacheReadTokens)),
         Row(t('panelCacheWrite'), fmtInt(safe?.cacheWriteTokens)),
         Row(t('panelCache'), pct(ratio) ?? '—'),
         Row(t('panelCost'), safe === null ? '—'
           : `${t('panelActual')}: ${fmtUsd(safe.actualUsd) ?? '—'}${safe.actualMissing > 0 ? ` (${safe.actualMissing} ${t('panelActualMissing')})` : ''} · ${t('panelEstimated')}: ${fmtUsd(safe.estimatedUsd) ?? '—'}${safe.estimatedMissing > 0 ? ` (${safe.estimatedMissing} ${t('panelEstimatedMissing')})` : ''}`),
-        Row('Requests', fmtInt(safe?.attempts)))
+        Row(t('panelRequests'), fmtInt(safe?.attempts)))
     }
 
     function RoutingPanel(props) {
-      const t = useCallback((key, params) => {
-        if (typeof props.t === 'function') return props.t(key, params)
-        return fmt(PT[key] !== undefined ? PT[key] : key, params)
-      }, [props.t])
+      const t = usePluginT()
       const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
-      const { phase, value, error } = useTelemetry(sessionId)
+      const { phase, value, error, errorCode, errorParams } = useTelemetry(sessionId)
       const [dismissedAt, setDismissedAt] = useState(null)
       if (value === null) {
         return h('div', { className: 'orrt-panel' },
-          h('p', { className: 'orrt-panelHint' }, phase === 'error' ? t('panelError', { message: error }) : t('panelLoading')))
+          h('p', { className: 'orrt-panelHint' }, phase === 'error' ? t('panelError', { message: translateDiagnostic(t, errorCode, error, errorParams) }) : t('panelLoading')))
       }
       const telemetry = value.telemetry ?? null
       const last = telemetry?.last ?? null
@@ -1065,7 +1650,7 @@ window.__ModuleLoader__.load({
         safeMode !== null && safeMode.active === true
           ? h('p', { className: 'orrt-panelHint orrt-warn' }, t('panelSafeMode', {
             n: Math.max(1, Math.ceil((safeMode.retryAfterMs ?? 0) / 60000)),
-            message: String(safeMode.reason ?? ''),
+            message: translateDiagnostic(t, safeMode.reasonCode, safeMode.reason ?? ''),
           }))
           : null,
         last === null
@@ -1080,12 +1665,12 @@ window.__ModuleLoader__.load({
                 ? h('code', null, String(last.effectiveProvider))
                 : t('panelProviderMissing')),
             typeof last.effectiveProvider === 'string'
-              ? h('span', { className: 'orrt-panelHint' }, t('panelProviderSource', { source: last.effectiveProviderSource }))
+              ? h('span', { className: 'orrt-panelHint' }, t('panelProviderSource', { source: providerSourceText(t, last.effectiveProviderSource) }))
               : null,
             Row(t('panelRequested'), h('code', null, String(last.requestedProvider ?? '—'))),
-            Row(t('panelFallback'), last.fallback ? `${t('panelYes')}${last.fallbackReason ? ` — ${last.fallbackReason}` : ''}` : t('panelNo')),
-            Row('Model', h('code', null, String(last.model ?? '—'))),
-            Row(t('panelStatus'), String(last.status ?? '—')),
+            Row(t('panelFallback'), last.fallback ? `${t('panelYes')}${last.fallbackReason ? ` — ${fallbackReasonText(t, last.fallbackReason)}` : ''}` : t('panelNo')),
+            Row(t('panelModel'), h('code', null, String(last.model ?? '—'))),
+            Row(t('panelStatus'), statusTextFor(t, last.status)),
             Row(t('panelTokens'), `${fmtInt(last.tokens?.inputTokens)} + ${fmtInt(last.tokens?.outputTokens)}`),
             Row(t('panelCacheRead'), fmtInt(last.tokens?.cacheReadTokens)),
             Row(t('panelCacheWrite'), fmtInt(last.tokens?.cacheWriteTokens)),
@@ -1107,26 +1692,23 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 'orrt-panelHint' }, t('panelBreakersEmpty'))
             : breakers.map((entry) => h('div', { key: String(entry.key), className: 'orrt-panelRow' },
               h('span', { className: 'orrt-panelKey' }, String(entry.key).split('\u0000').slice(-1)[0]),
-              h('span', { className: 'orrt-panelVal' }, t('panelBreakerRemaining', { n: Math.ceil((entry.remainingMs ?? 0) / 1000), reason: String(entry.lastReason ?? '') }))))),
+              h('span', { className: 'orrt-panelVal' }, t('panelBreakerRemaining', { n: Math.ceil((entry.remainingMs ?? 0) / 1000), reason: breakerReasonText(t, entry.lastReason) }))))),
         h('div', { className: 'orrt-panelCard' },
           h('span', { className: 'orrt-panelSection' }, t('panelWarnings')),
           visibleWarnings.length === 0
             ? h('span', { className: 'orrt-panelHint' }, t('panelWarningsEmpty'))
             : visibleWarnings.slice(0, 6).map((entry, i) => h('div', { key: `${entry.at}-${i}`, className: 'orrt-panelWarnHead' },
-              h('span', { className: 'orrt-panelWarnText' }, String(entry.message ?? entry.kind ?? '')),
+              h('span', { className: 'orrt-panelWarnText' }, warningText(t, entry)),
               h('button', {
                 type: 'button', className: 'orrt-panelDismiss', 'aria-label': t('panelDismiss'),
                 onClick: () => setDismissedAt(entry.at),
               }, '×')))),
         h('p', { className: 'orrt-panelHint' }, t('panelLogInfo', { state: value.log?.enabled ? t('panelLogOn') : t('panelLogOff') })),
-        h('p', { className: 'orrt-panelHint' }, t('panelUpdated', { time: new Date().toLocaleTimeString() })))
+        h('p', { className: 'orrt-panelHint' }, t('panelUpdated', { time: new Date().toLocaleTimeString(effectiveLocale() === 'pt' ? 'pt-PT' : effectiveLocale()) })))
     }
 
     function SidebarOpenButton(props) {
-      const t = useCallback((key, params) => {
-        if (typeof props.t === 'function') return props.t(key, params)
-        return fmt(PT[key] !== undefined ? PT[key] : key, params)
-      }, [props.t])
+      const t = usePluginT()
       const wide = props.wide !== false
       const { value } = useTelemetry(props.sessionId ?? '')
       const open = useCallback(() => {
@@ -1142,10 +1724,7 @@ window.__ModuleLoader__.load({
     }
 
     function ComposerNotice(props) {
-      const t = useCallback((key, params) => {
-        if (typeof props.t === 'function') return props.t(key, params)
-        return fmt(PT[key] !== undefined ? PT[key] : key, params)
-      }, [props.t])
+      const t = usePluginT()
       const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
       const { value } = useTelemetry(sessionId)
       const [dismissed, setDismissed] = useState(null)
@@ -1156,11 +1735,16 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'orrt-noticeWrap' },
         h('div', { className: 'orrt-notice', role: 'status' },
           h('div', { className: 'orrt-noticeText' },
-            h('strong', null, `${t('noticeTitle')}: `), String(latest.message ?? latest.kind ?? '')),
+            h('strong', null, `${t('noticeTitle')}: `), warningText(t, latest)),
           h('button', {
             type: 'button', className: 'orrt-panelDismiss', 'aria-label': t('noticeDismiss'),
             onClick: () => setDismissed(latest.at),
           }, '×')))
+    }
+
+    function SidebarTabTitle() {
+      const t = usePluginT()
+      return h(React.Fragment, null, t('sidebarTitle'))
     }
 
     return {
@@ -1176,19 +1760,55 @@ window.__ModuleLoader__.load({
             document.head.appendChild(style)
             ctx.effect(() => () => { style.remove() }, 'openrouter-routing: styles')
           }
-          let dictionaries = false
-          const register = () => {
-            const locale = typeof ctx.get === 'function' ? ctx.get('locale') : undefined
-            if (!dictionaries && locale !== undefined && typeof locale.register === 'function') {
-              dictionaries = true
-              ctx.effect(() => locale.register(NS, { zh: ZH, en: EN, pt: PT }), 'openrouter-routing: dictionaries')
+          const locale = typeof ctx.get === 'function' ? ctx.get('locale') : undefined
+          if (locale !== undefined) {
+            if (typeof locale.register === 'function') {
+              ctx.effect(() => locale.register(NS, { en: DICTIONARIES.en, fr: DICTIONARIES.fr, pt: DICTIONARIES.pt }), 'openrouter-routing: dictionaries')
             }
-            const meta = { name: 'plugins.bundle.config', key: PACKAGE_NAME }
-            if (locale !== undefined) meta.locale = NS
-            return meta
+            try {
+              const snapshot = typeof locale.getLocale === 'function' ? locale.getLocale() : locale.getSnapshot?.()
+              if (snapshot !== null && typeof snapshot === 'object' && typeof snapshot.active === 'string') setHostLocale(snapshot.active)
+            } catch { /* ignore */ }
+            if (typeof locale.subscribe === 'function') {
+              ctx.effect(() => {
+                const unsubscribe = locale.subscribe(() => {
+                  try {
+                    const next = typeof locale.getLocale === 'function' ? locale.getLocale() : locale.getSnapshot?.()
+                    setHostLocale(next?.active ?? '')
+                  } catch { /* ignore */ }
+                })
+                return unsubscribe
+              }, 'openrouter-routing: locale subscription')
+            }
           }
+          try {
+            if (typeof localStorage !== 'undefined') {
+              const stored = localStorage.getItem(LANG_STORAGE_KEY)
+              if (stored !== null) setLanguagePreference(stored)
+            }
+          } catch { /* ignore */ }
+          // One-time startup read: the sidebar button/panel can be opened
+          // without ever visiting the configuration page, and a fresh browser
+          // has no localStorage mirror yet.
+          ctx.effect(() => {
+            let cancelled = false
+            const fetchLanguage = async () => {
+              try {
+                const response = await fetch(LANGUAGE_PATH)
+                if (!response.ok) return
+                const data = await response.json()
+                if (!cancelled && data !== null && typeof data === 'object' && typeof data.language === 'string') {
+                  adoptServerLanguage(data.language)
+                }
+              } catch { /* ignore */ }
+            }
+            void fetchLanguage()
+            return () => { cancelled = true }
+          }, 'openrouter-routing: initial language')
+          const meta = { name: 'plugins.bundle.config', key: PACKAGE_NAME }
+          if (locale !== undefined) meta.locale = NS
           slots.inject('plugins.bundle.config', () => slots.register(
-            register(),
+            meta,
             (props) => h(BundleConfigView, props ?? {}),
           ))
 
@@ -1199,6 +1819,12 @@ window.__ModuleLoader__.load({
             { name: 'sidebar.right.pane.tab', key: PACKAGE_NAME, locale: NS },
             (props) => h(RoutingPanel, props ?? {}),
           )), 'openrouter-routing: sidebar panel')
+          // Live chip title: re-renders with the plugin's interface language
+          // instead of keeping the text captured when the tab was opened.
+          ctx.effect(() => slots.inject('sidebar.right.pane.tab.title', () => slots.register(
+            { name: 'sidebar.right.pane.tab.title', key: PACKAGE_NAME, locale: NS },
+            SidebarTabTitle,
+          )), 'openrouter-routing: sidebar tab title')
 
           const openPanel = () => {
             try {
@@ -1224,7 +1850,7 @@ window.__ModuleLoader__.load({
           tabCtx.effect(() => tabs.register({
             id: PACKAGE_NAME,
             kind: 'openrouter-routing',
-            title: () => 'OpenRouter',
+            title: () => translate(effectiveLocale(), 'sidebarTitle'),
           }), 'openrouter-routing: sidebar tab type')
         })
       },

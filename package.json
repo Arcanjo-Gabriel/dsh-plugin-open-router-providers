@@ -1,6 +1,6 @@
 {
   "name": "dsh-openrouter-routing",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Choose the OpenRouter upstream provider for each configured model, with a configuration page under Plugins in DeepSeek Harness.",
   "license": "MIT",
@@ -33,7 +33,7 @@
     "lib",
     "cordis.patch.yml",
     "locale/*.json",
-    "docs/DETAIL.md",
+    "docs",
     "README.md",
     "README.pt.md",
     "LICENSE",

@@ -4,7 +4,7 @@ Plugin de bundle para escolher **qual provedor upstream do OpenRouter** serve ca
 
 **Português** | [English](README.md)
 
-A interface do plugin está em inglês.
+A interface do plugin está disponível em **inglês**, **francês** e **português de Portugal**. Em **Plug-ins → Roteamento OpenRouter**, o campo **Idioma da interface** permite escolher um destes idiomas ou **Automático** (segue o idioma do DeepSeek Harness). A escolha aplica-se a todo o plugin — página de configuração, painel da barra lateral direita, botão da barra lateral, avisos e título do separador — e fica guardada na configuração do perfil (`language: auto | en | fr | pt`, por omissão `auto`). Não é preciso reiniciar.
 
 ## O que faz
 
@@ -45,6 +45,7 @@ Configuração no perfil (todos os campos têm defaults sensatos):
       paidFallback: false # false = para e avisa no fim da lista
     sidebar: true         # painel e botão na sidebar
     log: false            # JSONL opt-in, retenção 10 dias
+    language: auto        # interface do plugin: auto (seguir DSH), en, fr ou pt
 ```
 
 - **Ordem**: `rules[].providers` é a fonte principal e é percorrida exactamente como está. O plugin não consulta o catálogo para reordenar; `orderCandidates` devolve a lista sem alterações. Só afecta `only/order` da regra: `mode: only` e `mode: order` com provedores explícitos tentam cada slug com `provider.only: [slug]` e `allow_fallbacks: false`; o `mode: order` com `allowFallbacks: true` continua a permitir fallback do OpenRouter dentro de cada tentativa.
@@ -159,18 +160,22 @@ Para desativar sem remover: **Plug-ins → OpenRouter routing → Desativar comp
 ## Testes
 
 ```powershell
-node --test test\smoke.mjs test\adaptive.mjs
+node --test test\smoke.mjs test\adaptive.mjs test\i18n.mjs test\i18n.functional.mjs
 ```
 
 Os testes usam um `llm` falso e não fazem chamadas de rede nem alteram o perfil.
 `test/adaptive.mjs` cobre ordem configurada, fallback pré-conteúdo, breaker,
 `paidFallback`, telemetria API vs estimativa, write guard, rotação/limpeza do
-log JSONL e parser defensivo.
+log JSONL e parser defensivo. `test/i18n.mjs` e `test/i18n.functional.mjs`
+verificam que os dicionários em inglês, francês e português de Portugal têm
+exatamente as mesmas chaves e marcadores, que o endpoint de idioma valida e
+guarda a escolha, e que o cliente regista os três dicionários e todas as
+superfícies da interface.
 
 ## Segurança e privacidade
 
 - A chave da API nunca é copiada para a configuração do plugin; é resolvida pelo adapter pi-ai a partir da referência original.
 - A configuração do plugin guarda apenas rota/modelo/modo/provedores, `adaptive`,
-  `sidebar` e `log`.
+  `sidebar`, `log` e o `language` da interface.
 - A única chamada de rede do próprio plugin é a consulta à API pública do OpenRouter (`/api/v1/models/{modelo}/endpoints` e `/api/v1/providers`) para listar provedores. Os metadados de encaminhamento chegam na resposta dos pedidos que o DSH já faz.
 - A interface usa apenas tokens de tema do DSH e não carrega pacotes de UI do Harness.

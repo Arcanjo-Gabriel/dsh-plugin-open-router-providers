@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Routage OpenRouter",
+    "description": "Choisit le fournisseur en amont ou le point de terminaison précis qu’OpenRouter utilise pour chaque modèle configuré, avec des alternatives ordonnées si vous le souhaitez. Interface disponible en anglais, français et portugais du Portugal.",
+    "detail": "docs/DETAIL.fr.md"
+  }
+}

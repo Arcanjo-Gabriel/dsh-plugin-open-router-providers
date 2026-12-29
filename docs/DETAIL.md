@@ -2,6 +2,8 @@
 
 Choose, per model, which upstream provider or specific endpoint OpenRouter uses. The plugin applies to models already configured on an OpenRouter route in DeepSeek Harness and leaves the route, model and credential visible in DSH unchanged.
 
+The interface is available in **English**, **French** and **European Portuguese**. Under **Plugins → OpenRouter routing**, the **Interface language** field selects one of these three languages, or **Automatic** to follow the DeepSeek Harness language. The choice applies to the whole plugin (configuration page, right-sidebar panel, button, notices and live tab title) and is stored in the profile.
+
 ## Use
 
 1. Open **Plugins → OpenRouter routing**.
