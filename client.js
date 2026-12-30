@@ -13,6 +13,9 @@ window.__ModuleLoader__.load({
 
     const API_STATE = '/api/openrouter-routing/state'
     const API_PROVIDERS = '/api/openrouter-routing/providers'
+    const API_RECOVERY = '/api/openrouter-routing/recovery'
+    const RECOVERY_DURATIONS_MS = [600000, 1800000, 3600000]
+    const DEFAULT_RECOVERY_MS = 600000
     const NS = 'openrouter-routing'
     const PACKAGE_NAME = 'dsh-openrouter-routing'
     const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/
@@ -114,7 +117,6 @@ window.__ModuleLoader__.load({
       panelLoading: 'Loading telemetry…',
       panelError: 'Could not load telemetry: {message}',
       panelDisabled: 'Routing is disabled in the plugin configuration.',
-      panelSafeMode: 'Routing paused automatically for {n} min after repeated failures ({message}). Requests now go straight through the OpenRouter route. Check the credential, model and providers, or edit the plugin config to resume immediately.',
       panelNoData: 'No routed request yet. Send a message with a routed model.',
       panelEffective: 'Effective provider',
       panelRequested: 'Requested provider',
@@ -179,7 +181,6 @@ window.__ModuleLoader__.load({
       languageNameEn: 'English',
       languageNameFr: 'Français',
       languageNamePt: 'Português (Portugal)',
-      warnAutoDisabled: 'OpenRouter adaptive routing was paused for {n} min after {count} consecutive failed requests ({reason}). Requests now go straight through the OpenRouter route. Check the credential, model and providers, or edit the plugin configuration to resume immediately.',
       warnWriteGuard: 'Large context (~{tokens} est. tokens) has no confirmed warm cache on {slug}; the resend may pay full write cost. Consider compacting/clearing history or using a lighter route for short turns.',
       warnNoOptionNoAvailable: 'No configured provider is available for {model} (all cooling down or unavailable: {providers}).',
       warnNoOptionTried: 'No available provider for {model} after trying the configured list ({providers}). Last error: {error}.',
@@ -219,6 +220,36 @@ window.__ModuleLoader__.load({
       errorNoEndpoints: 'OpenRouter did not return endpoints for this model.',
       errorNoProviderCatalog: 'OpenRouter did not return a provider catalog.',
       unknownError: 'unknown',
+      recoveryOfferTitle: "None of your configured providers could serve {model}.",
+      recoveryOfferCooling: "All configured providers are cooling down or unavailable: {providers}.",
+      recoveryOfferFailed: "Provider order for this request: {providers}. Last error: {error}.",
+      recoveryChoiceHint: "Choose how the next request should proceed.",
+      recoveryScope: "Applies only to {model} on route {route}.",
+      recoveryReplacesActive: "Applying a choice below replaces the active temporary mode and restarts its timer.",
+      recoveryApplying: "Applying…",
+      recoveryDirectUnobserved: "In direct mode the plugin does not intercept these requests, so the telemetry panel can show older values until the period ends.",
+      recoveryRetryFirst: "Try again from the first provider",
+      recoveryDirect: "Use OpenRouter directly",
+      recoveryAllowFallback: "Keep my order, allow fallback",
+      recoveryDuration: "Duration for direct/fallback",
+      recoveryDirectHint: "OpenRouter may pick any provider; cost and quantization may differ.",
+      recoveryFallbackHint: "Tries your list first, then lets OpenRouter pick another provider.",
+      recoveryCostWarning: "Direct and fallback modes use providers outside your list during the chosen period; this can change cost and quantization.",
+      recoveryActiveDirect: "OpenRouter direct for {model} — {n} min left",
+      recoveryActiveFallback: "Your provider order + OpenRouter fallback for {model} — {n} min left",
+      recoveryBack: "Back to my providers",
+      recoveryRetryDone: "Done. The next request starts from the first configured provider.",
+      recoveryChoiceDone: "Done. The temporary routing choice is active.",
+      recoveryBackDone: "Done. Your configured provider list is active again.",
+      recoveryFailed: "Could not apply this choice: {message}",
+      recoveryRetryHint: "Resets the saved provider and cooldowns for this model only.",
+      panelRecovery: "Needs your choice",
+      panelRecoveryActive: "Temporary routing",
+      warnRecovery: "No configured provider for {model} succeeded. Choose how to continue in the recovery options.",
+      errorRecoveryInvalid: "Invalid recovery choice.",
+      errorRecoveryUnknown: "This recovery choice is no longer available.",
+      errorRecoveryDuration: "Invalid recovery duration.",
+      fallbackReasonTemporary: "temporary fallback",
       errorAllProvidersFailed: 'all configured providers failed',
       },
       fr: {
@@ -301,7 +332,6 @@ window.__ModuleLoader__.load({
       panelLoading: 'Chargement de la télémétrie…',
       panelError: 'Impossible de charger la télémétrie : {message}',
       panelDisabled: 'Le routage est désactivé dans la configuration du greffon.',
-      panelSafeMode: 'Routage suspendu automatiquement pendant {n} min après des échecs répétés ({message}). Les requêtes passent maintenant directement par la route OpenRouter. Vérifiez l’identifiant, le modèle et les fournisseurs, ou modifiez la configuration du greffon pour reprendre immédiatement.',
       panelNoData: 'Aucune requête routée pour l’instant. Envoyez un message avec un modèle routé.',
       panelEffective: 'Fournisseur effectif',
       panelRequested: 'Fournisseur demandé',
@@ -366,7 +396,6 @@ window.__ModuleLoader__.load({
       languageNameEn: 'English',
       languageNameFr: 'Français',
       languageNamePt: 'Português (Portugal)',
-      warnAutoDisabled: 'Le routage adaptatif OpenRouter a été suspendu pendant {n} min après {count} requêtes échouées consécutives ({reason}). Les requêtes passent maintenant directement par la route OpenRouter. Vérifiez l’identifiant, le modèle et les fournisseurs, ou modifiez la configuration du greffon pour reprendre immédiatement.',
       warnWriteGuard: 'Le grand contexte (~{tokens} jetons estimés) n’a pas de cache chaud confirmé sur {slug} ; le renvoi peut coûter le prix complet d’écriture. Pensez à compacter/vider l’historique ou à utiliser une route plus légère pour les tours courts.',
       warnNoOptionNoAvailable: 'Aucun fournisseur configuré n’est disponible pour {model} (tous en pause ou indisponibles : {providers}).',
       warnNoOptionTried: 'Aucun fournisseur disponible pour {model} après avoir essayé la liste configurée ({providers}). Dernière erreur : {error}.',
@@ -406,6 +435,36 @@ window.__ModuleLoader__.load({
       errorNoEndpoints: 'OpenRouter n’a pas renvoyé de points de terminaison pour ce modèle.',
       errorNoProviderCatalog: 'OpenRouter n’a pas renvoyé de catalogue de fournisseurs.',
       unknownError: 'inconnu',
+      recoveryOfferTitle: "Aucun de tes fournisseurs configurés n’a pu servir {model}.",
+      recoveryOfferCooling: "Tous les fournisseurs configurés sont en pause ou indisponibles : {providers}.",
+      recoveryOfferFailed: "Ordre des fournisseurs pour cette requête : {providers}. Dernière erreur : {error}.",
+      recoveryChoiceHint: "Choisis comment la prochaine requête doit continuer.",
+      recoveryScope: "S’applique uniquement à {model} sur la route {route}.",
+      recoveryReplacesActive: "Appliquer un choix ci-dessous remplace le mode temporaire actif et redémarre son minuteur.",
+      recoveryApplying: "Application…",
+      recoveryDirectUnobserved: "En mode direct, le greffon n’intercepte pas ces requêtes ; le panneau de télémétrie peut donc afficher des valeurs plus anciennes jusqu’à la fin de la période.",
+      recoveryRetryFirst: "Réessayer à partir du premier fournisseur",
+      recoveryDirect: "Utiliser OpenRouter directement",
+      recoveryAllowFallback: "Garder mon ordre, autoriser le fallback",
+      recoveryDuration: "Durée pour direct/fallback",
+      recoveryDirectHint: "OpenRouter peut choisir n’importe quel fournisseur ; le coût et la quantification peuvent varier.",
+      recoveryFallbackHint: "Essaie d’abord ta liste, puis laisse OpenRouter choisir un autre fournisseur.",
+      recoveryCostWarning: "Les modes direct et fallback utilisent des fournisseurs hors de ta liste pendant la période choisie ; cela peut changer le coût et la quantification.",
+      recoveryActiveDirect: "OpenRouter direct pour {model} — encore {n} min",
+      recoveryActiveFallback: "Ton ordre de fournisseurs + fallback OpenRouter pour {model} — encore {n} min",
+      recoveryBack: "Revenir à mes fournisseurs",
+      recoveryRetryDone: "C’est fait. La prochaine requête commence par le premier fournisseur configuré.",
+      recoveryChoiceDone: "C’est fait. Le choix temporaire de routage est actif.",
+      recoveryBackDone: "C’est fait. Ta liste de fournisseurs configurée est de nouveau active.",
+      recoveryFailed: "Impossible d’appliquer ce choix : {message}",
+      recoveryRetryHint: "Réinitialise le fournisseur mémorisé et les cooldowns pour ce modèle uniquement.",
+      panelRecovery: "Ton choix est requis",
+      panelRecoveryActive: "Routage temporaire",
+      warnRecovery: "Aucun fournisseur configuré n’a pu servir {model}. Choisis comment continuer dans les options de récupération.",
+      errorRecoveryInvalid: "Choix de récupération invalide.",
+      errorRecoveryUnknown: "Ce choix de récupération n’est plus disponible.",
+      errorRecoveryDuration: "Durée de récupération invalide.",
+      fallbackReasonTemporary: "fallback temporaire",
       errorAllProvidersFailed: 'tous les fournisseurs configurés ont échoué',
       },
       pt: {
@@ -488,7 +547,6 @@ window.__ModuleLoader__.load({
       panelLoading: 'A carregar telemetria…',
       panelError: 'Não foi possível carregar a telemetria: {message}',
       panelDisabled: 'O roteamento está desativado na configuração do plugin.',
-      panelSafeMode: 'Roteamento suspenso automaticamente durante {n} min após falhas repetidas ({message}). Os pedidos seguem agora diretamente pela rota OpenRouter. Verifica a credencial, o modelo e os provedores, ou edita a configuração do plugin para retomar já.',
       panelNoData: 'Ainda não há nenhum pedido roteado. Envia uma mensagem com um modelo roteado.',
       panelEffective: 'Provedor efetivo',
       panelRequested: 'Provedor pedido',
@@ -553,7 +611,6 @@ window.__ModuleLoader__.load({
       languageNameEn: 'English',
       languageNameFr: 'Français',
       languageNamePt: 'Português (Portugal)',
-      warnAutoDisabled: 'O roteamento adaptativo do OpenRouter foi suspenso durante {n} min após {count} pedidos falhados consecutivos ({reason}). Os pedidos seguem agora diretamente pela rota OpenRouter. Verifica a credencial, o modelo e os provedores, ou edita a configuração do plugin para retomar já.',
       warnWriteGuard: 'O contexto grande (~{tokens} tokens estimados) não tem cache quente confirmada em {slug}; o reenvio pode custar o preço total de escrita. Considera compactar/limpar o histórico ou usar uma rota mais leve para turnos curtos.',
       warnNoOptionNoAvailable: 'Nenhum provedor configurado está disponível para {model} (todos em pausa ou indisponíveis: {providers}).',
       warnNoOptionTried: 'Nenhum provedor disponível para {model} depois de tentar a lista configurada ({providers}). Último erro: {error}.',
@@ -593,6 +650,36 @@ window.__ModuleLoader__.load({
       errorNoEndpoints: 'O OpenRouter não devolveu endpoints para este modelo.',
       errorNoProviderCatalog: 'O OpenRouter não devolveu um catálogo de provedores.',
       unknownError: 'desconhecido',
+      recoveryOfferTitle: "Nenhum dos provedores configurados conseguiu servir {model}.",
+      recoveryOfferCooling: "Todos os provedores configurados estão em pausa ou indisponíveis: {providers}.",
+      recoveryOfferFailed: "Ordem de provedores deste pedido: {providers}. Último erro: {error}.",
+      recoveryChoiceHint: "Escolhe como deve seguir o próximo pedido.",
+      recoveryScope: "Aplica-se apenas a {model} na rota {route}.",
+      recoveryReplacesActive: "Aplicar uma escolha abaixo substitui o modo temporário ativo e reinicia o temporizador.",
+      recoveryApplying: "A aplicar…",
+      recoveryDirectUnobserved: "No modo direto o plugin não interceta estes pedidos, por isso o painel de telemetria pode mostrar valores anteriores até o período terminar.",
+      recoveryRetryFirst: "Tentar novamente desde o primeiro provedor",
+      recoveryDirect: "Usar o OpenRouter diretamente",
+      recoveryAllowFallback: "Manter a minha ordem, permitir fallback",
+      recoveryDuration: "Duração para direto/fallback",
+      recoveryDirectHint: "O OpenRouter pode escolher qualquer provedor; o custo e a quantização podem variar.",
+      recoveryFallbackHint: "Tenta primeiro a tua lista e só depois deixa o OpenRouter escolher outro provedor.",
+      recoveryCostWarning: "Os modos direto e fallback usam provedores fora da tua lista durante o período escolhido; isso pode alterar o custo e a quantização.",
+      recoveryActiveDirect: "OpenRouter direto para {model} — faltam {n} min",
+      recoveryActiveFallback: "A tua ordem de provedores + fallback do OpenRouter para {model} — faltam {n} min",
+      recoveryBack: "Voltar aos meus provedores",
+      recoveryRetryDone: "Feito. O próximo pedido começa no primeiro provedor configurado.",
+      recoveryChoiceDone: "Feito. A escolha temporária de roteamento está ativa.",
+      recoveryBackDone: "Feito. A tua lista de provedores configurada está ativa novamente.",
+      recoveryFailed: "Não foi possível aplicar esta escolha: {message}",
+      recoveryRetryHint: "Repõe as pausas e o provedor memorizado apenas para este modelo.",
+      panelRecovery: "Precisa da tua escolha",
+      panelRecoveryActive: "Roteamento temporário",
+      warnRecovery: "Nenhum provedor configurado conseguiu servir {model}. Escolhe como continuar nas opções de recuperação.",
+      errorRecoveryInvalid: "Escolha de recuperação inválida.",
+      errorRecoveryUnknown: "Esta escolha de recuperação já não está disponível.",
+      errorRecoveryDuration: "Duração de recuperação inválida.",
+      fallbackReasonTemporary: "fallback temporário",
       errorAllProvidersFailed: 'todos os provedores configurados falharam',
       },
     }
@@ -690,13 +777,6 @@ window.__ModuleLoader__.load({
 
     function warningText(t, warning) {
       if (warning === null || typeof warning !== 'object') return ''
-      if (warning.kind === 'auto-disabled') {
-        return t('warnAutoDisabled', {
-          n: warning.n ?? 10,
-          count: warning.count ?? 3,
-          reason: translateDiagnostic(t, warning.reasonCode, warning.reason ?? ''),
-        })
-      }
       if (warning.kind === 'write-guard') {
         return t('warnWriteGuard', { tokens: warning.estimatedPromptTokens ?? '', slug: warning.provider ?? '' })
       }
@@ -709,6 +789,9 @@ window.__ModuleLoader__.load({
       }
       if (warning.kind === 'paid-fallback') {
         return t('warnPaidFallback')
+      }
+      if (warning.kind === 'recovery-offer') {
+        return t('warnRecovery', { model: warning.model ?? '' })
       }
       return String(warning.message ?? warning.kind ?? '')
     }
@@ -746,6 +829,7 @@ window.__ModuleLoader__.load({
         return `${t('fallbackReasonPreviousFailed')}: ${reason.slice('previous-provider-failed:'.length)}`
       }
       if (reason.startsWith('paid-fallback:')) return `${t('fallbackReasonPaidFallback')}: ${reason.slice('paid-fallback:'.length)}`
+      if (reason.startsWith('temporary-fallback:')) return `${t('fallbackReasonTemporary')}: ${reason.slice('temporary-fallback:'.length)}`
       return reason
     }
 
@@ -838,6 +922,22 @@ window.__ModuleLoader__.load({
       '.orrt-noticeWrap{display:flex;flex-direction:column;gap:6px;padding:0 12px 8px;min-width:0}',
       '.orrt-notice{border:1px solid var(--dsw-alias-state-warn-primary,#b45309);border-radius:8px;padding:7px 10px;display:flex;gap:8px;align-items:flex-start;justify-content:space-between;background:var(--dsw-alias-bg-layer-2,#f7f8fa);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary,#1f2328);min-width:0}',
       '.orrt-noticeText{min-width:0;overflow-wrap:anywhere}',
+      '.orrt-recoveryCard{border:1px solid var(--dsw-alias-state-warn-primary,#b45309);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-2,#f7f8fa);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary,#1f2328);min-width:0}',
+      '.orrt-recoveryCard.orrt-recoveryActive{border-color:var(--dsw-alias-brand-primary,#4f6ef7)}',
+      '.orrt-recoveryTitle{font-size:12px;font-weight:600;overflow-wrap:anywhere}',
+      '.orrt-recoveryText,.orrt-recoveryHint{overflow-wrap:anywhere}',
+      '.orrt-recoveryHint{color:var(--dsw-alias-label-tertiary,#8b93a1);font-size:11px}',
+      '.orrt-recoveryRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}',
+      '.orrt-recoveryLabel{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-secondary,#6b7280);font-size:11px}',
+      '.orrt-recoverySelect{border:1px solid var(--dsw-alias-border-l1,#d0d5dd);border-radius:6px;background:var(--dsw-alias-bg-layer-3,#fff);color:var(--dsw-alias-label-primary,#1f2328);font:inherit;font-size:12px;padding:3px 5px}',
+      '.orrt-recoveryBtn{appearance:none;border:1px solid var(--dsw-alias-border-l1,#d0d5dd);border-radius:6px;background:var(--dsw-alias-bg-layer-3,#fff);color:var(--dsw-alias-label-primary,#1f2328);padding:4px 9px;font:inherit;font-size:12px;line-height:1.35;cursor:pointer;text-align:left}',
+      '.orrt-recoveryBtn:hover{border-color:var(--dsw-alias-brand-primary,#4f6ef7);color:var(--dsw-alias-brand-primary,#4f6ef7)}',
+      '.orrt-recoveryBtn:disabled,.orrt-recoverySelect:disabled{opacity:.45;cursor:default}',
+      '.orrt-recoveryBtn:focus-visible,.orrt-recoverySelect:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4f6ef7);outline-offset:1px}',
+      '.orrt-recoveryBtnPrimary{background:var(--dsw-alias-brand-primary,#4f6ef7);border-color:var(--dsw-alias-brand-primary,#4f6ef7);color:var(--dsw-alias-label-primary-inverted,#fff)}',
+      '.orrt-recoveryBtnPrimary:hover{color:var(--dsw-alias-label-primary-inverted,#fff);filter:brightness(1.05)}',
+      '.orrt-recoveryError{color:var(--dsw-alias-state-error-primary,#dc2626);font-size:12px;line-height:1.5;margin:0;overflow-wrap:anywhere}',
+      '.orrt-recoveryOk{color:var(--dsw-alias-state-success-primary,#16a34a);font-size:12px;line-height:1.5;margin:0;overflow-wrap:anywhere}',
       '@media (max-width:640px){.orrt-actions{margin-left:0;width:100%;justify-content:flex-end}}',
     ].join('\n')
 
@@ -1558,6 +1658,8 @@ window.__ModuleLoader__.load({
 
     function useTelemetry(sessionId) {
       const [data, setData] = useState({ phase: 'loading', value: null, error: '', errorCode: '', errorParams: undefined })
+      const [refreshNonce, setRefreshNonce] = useState(0)
+      const refresh = useCallback(() => setRefreshNonce((value) => value + 1), [])
       useEffect(() => {
         let cancelled = false
         const load = async () => {
@@ -1589,8 +1691,125 @@ window.__ModuleLoader__.load({
           cancelled = true
           clearInterval(timer)
         }
-      }, [sessionId])
-      return data
+      }, [sessionId, refreshNonce])
+      return { ...data, refresh }
+    }
+
+    function useRecoveryAction(t, onDone, refresh) {
+      const [busy, setBusy] = useState('')
+      const [error, setError] = useState('')
+      const run = useCallback(async (action, target, durationMs) => {
+        if (busy !== '') return
+        setBusy(action)
+        setError('')
+        try {
+          const payload = { route: target.route, model: target.model, action }
+          if (action === 'direct' || action === 'allow-fallback') {
+            payload.durationMs = Number.isFinite(durationMs) ? durationMs : DEFAULT_RECOVERY_MS
+          }
+          await requestJson(API_RECOVERY, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          })
+          if (typeof onDone === 'function') onDone(action)
+          if (typeof refresh === 'function') void refresh()
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          const code = err instanceof Error && typeof err.code === 'string' ? err.code : ''
+          const translated = translateDiagnostic(t, code, message)
+          setError(t('recoveryFailed', { message: translated }))
+        } finally {
+          setBusy('')
+        }
+      }, [busy, onDone, refresh, t])
+      return { busy, error, run }
+    }
+
+    function recoveryDoneKey(action) {
+      if (action === 'retry-first') return 'recoveryRetryDone'
+      if (action === 'clear') return 'recoveryBackDone'
+      return 'recoveryChoiceDone'
+    }
+
+    function RecoveryOfferCard(props) {
+      const t = props.t
+      const offer = props.offer ?? {}
+      const durations = Array.isArray(props.durations) && props.durations.length > 0
+        ? props.durations : RECOVERY_DURATIONS_MS
+      const defaultDuration = durations.includes(props.defaultDurationMs)
+        ? props.defaultDurationMs : durations[0]
+      const [durationMs, setDurationMs] = useState(defaultDuration)
+      const model = String(offer.model ?? '')
+      const providers = Array.isArray(offer.tried) && offer.tried.length > 0
+        ? offer.tried.join(', ')
+        : (Array.isArray(offer.order) ? offer.order.join(', ') : '')
+      const detail = offer.attempted === 0
+        ? t('recoveryOfferCooling', { providers })
+        : t('recoveryOfferFailed', { providers, error: offer.lastError || t('unknownError') })
+      const busy = props.busy !== ''
+      return h('div', {
+        className: 'orrt-recoveryCard', role: 'group', 'aria-label': t('panelRecovery'),
+        'aria-live': 'polite',
+      },
+        h('span', { className: 'orrt-recoveryTitle' }, t('recoveryOfferTitle', { model })),
+        h('span', { className: 'orrt-recoveryHint' }, t('recoveryScope', { model, route: String(offer.route ?? '') })),
+        h('span', { className: 'orrt-recoveryText' }, detail),
+        h('span', { className: 'orrt-recoveryHint' }, t('recoveryChoiceHint')),
+        props.hasActiveOverride
+          ? h('span', { className: 'orrt-recoveryHint' }, t('recoveryReplacesActive'))
+          : null,
+        h('div', { className: 'orrt-recoveryRow' },
+          h('button', {
+            type: 'button', className: 'orrt-recoveryBtn orrt-recoveryBtnPrimary', disabled: busy,
+            onClick: () => { void props.run('retry-first', offer) },
+          }, t('recoveryRetryFirst')),
+          h('span', { className: 'orrt-recoveryHint' }, t('recoveryRetryHint'))),
+        h('div', { className: 'orrt-recoveryRow' },
+          h('span', { className: 'orrt-recoveryHint' }, t('recoveryDirectHint')),
+          h('span', { className: 'orrt-recoveryHint' }, t('recoveryFallbackHint'))),
+        h('div', { className: 'orrt-recoveryRow' },
+          h('label', { className: 'orrt-recoveryLabel' }, t('recoveryDuration'),
+            h('select', {
+              className: 'orrt-recoverySelect', value: String(durationMs), disabled: busy,
+              'aria-label': t('recoveryDuration'),
+              onChange: (event) => setDurationMs(Number(event.target.value)),
+            }, durations.map((ms) => h('option', { key: String(ms), value: String(ms) }, `${Math.round(ms / 60000)} min`)))),
+          h('button', {
+            type: 'button', className: 'orrt-recoveryBtn', disabled: busy,
+            title: t('recoveryDirectHint'),
+            onClick: () => { void props.run('direct', offer, durationMs) },
+          }, t('recoveryDirect')),
+          h('button', {
+            type: 'button', className: 'orrt-recoveryBtn', disabled: busy,
+            title: t('recoveryFallbackHint'),
+            onClick: () => { void props.run('allow-fallback', offer, durationMs) },
+          }, t('recoveryAllowFallback'))),
+        busy ? h('span', { className: 'orrt-recoveryHint', role: 'status' }, t('recoveryApplying')) : null,
+        h('span', { className: 'orrt-recoveryHint' }, t('recoveryCostWarning')))
+    }
+
+    function RecoveryActiveCard(props) {
+      const t = props.t
+      const override = props.override ?? {}
+      const minutes = Math.max(1, Math.ceil((override.remainingMs ?? 0) / 60000))
+      const titleKey = override.mode === 'direct' ? 'recoveryActiveDirect' : 'recoveryActiveFallback'
+      return h('div', { className: 'orrt-recoveryCard orrt-recoveryActive', role: 'status' },
+        h('span', { className: 'orrt-recoveryTitle' }, t(titleKey, {
+          model: String(override.model ?? ''), n: minutes,
+        })),
+        h('span', { className: 'orrt-recoveryHint' }, t('recoveryScope', {
+          model: String(override.model ?? ''), route: String(override.route ?? ''),
+        })),
+        override.mode === 'direct'
+          ? h('span', { className: 'orrt-recoveryHint' }, t('recoveryDirectUnobserved'))
+          : null,
+        props.busy !== '' ? h('span', { className: 'orrt-recoveryHint', role: 'status' }, t('recoveryApplying')) : null,
+        h('div', { className: 'orrt-recoveryRow' },
+          h('button', {
+            type: 'button', className: 'orrt-recoveryBtn', disabled: props.busy !== '',
+            onClick: () => { void props.run('clear', override) },
+          }, t('recoveryBack'))))
     }
 
     function fmtUsd(value) {
@@ -1640,8 +1859,18 @@ window.__ModuleLoader__.load({
     function RoutingPanel(props) {
       const t = usePluginT()
       const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
-      const { phase, value, error, errorCode, errorParams } = useTelemetry(sessionId)
+      const { phase, value, error, errorCode, errorParams, refresh } = useTelemetry(sessionId)
       const [dismissedAt, setDismissedAt] = useState(null)
+      const [feedback, setFeedback] = useState('')
+      useEffect(() => {
+        if (feedback === '') return undefined
+        const timer = setTimeout(() => setFeedback(''), 8000)
+        return () => clearTimeout(timer)
+      }, [feedback])
+      const onRecoveryDone = useCallback((action) => {
+        setFeedback(t(recoveryDoneKey(action)))
+      }, [t])
+      const recovery = useRecoveryAction(t, onRecoveryDone, refresh)
       if (value === null) {
         return h('div', { className: 'orrt-panel' },
           h('p', { className: 'orrt-panelHint' }, phase === 'error' ? t('panelError', { message: translateDiagnostic(t, errorCode, error, errorParams) }) : t('panelLoading')))
@@ -1652,7 +1881,11 @@ window.__ModuleLoader__.load({
       const stickyProviders = Array.isArray(value.stickyProviders) ? value.stickyProviders : []
       const warnings = Array.isArray(telemetry?.warnings) ? telemetry.warnings : []
       const enabled = value.enabled !== false
-      const safeMode = value.safeMode ?? null
+      const recoveryState = value.recovery ?? {}
+      const offers = Array.isArray(recoveryState.offers) ? recoveryState.offers : []
+      const overrides = Array.isArray(recoveryState.overrides) ? recoveryState.overrides : []
+      const durations = Array.isArray(value.recoveryDurationsMs) ? value.recoveryDurationsMs : RECOVERY_DURATIONS_MS
+      const defaultDurationMs = Number.isFinite(value.defaultRecoveryMs) ? value.defaultRecoveryMs : DEFAULT_RECOVERY_MS
       if (value.sidebar === false) return null
       const visibleWarnings = warnings.filter((entry) => entry?.at !== dismissedAt)
       return h('div', { className: 'orrt-panel' },
@@ -1661,11 +1894,24 @@ window.__ModuleLoader__.load({
             h('h2', { className: 'orrt-panelTitle' }, t('panelTitle')),
             h('p', { className: 'orrt-panelHint' }, t('panelSubtitle')))),
         !enabled ? h('p', { className: 'orrt-panelHint orrt-warn' }, t('panelDisabled')) : null,
-        safeMode !== null && safeMode.active === true
-          ? h('p', { className: 'orrt-panelHint orrt-warn' }, t('panelSafeMode', {
-            n: Math.max(1, Math.ceil((safeMode.retryAfterMs ?? 0) / 60000)),
-            message: translateDiagnostic(t, safeMode.reasonCode, safeMode.reason ?? ''),
-          }))
+        feedback !== '' ? h('p', { className: 'orrt-recoveryOk', role: 'status' }, feedback) : null,
+        recovery.error !== '' ? h('p', { className: 'orrt-recoveryError', role: 'alert' }, recovery.error) : null,
+        offers.length > 0
+          ? h('div', { className: 'orrt-panelCard' },
+            h('span', { className: 'orrt-panelSection' }, t('panelRecovery')),
+            offers.map((offer, index) => h(RecoveryOfferCard, {
+              key: `offer:${offer.route}\u0000${offer.model}:${index}`,
+              t, offer, busy: recovery.busy, run: recovery.run,
+              durations, defaultDurationMs,
+            })))
+          : null,
+        overrides.length > 0
+          ? h('div', { className: 'orrt-panelCard' },
+            h('span', { className: 'orrt-panelSection' }, t('panelRecoveryActive')),
+            overrides.map((override, index) => h(RecoveryActiveCard, {
+              key: `override:${override.route}\u0000${override.model}:${index}`,
+              t, override, busy: recovery.busy, run: recovery.run,
+            })))
           : null,
         last === null
           ? h('p', { className: 'orrt-panelHint' }, t('panelNoData'))
@@ -1744,26 +1990,71 @@ window.__ModuleLoader__.load({
         'aria-label': t('sidebarTooltip'), title: t('sidebarTooltip'),
       },
       h('span', { className: 'orrt-sideBtnGlyph', 'aria-hidden': 'true' }, '⇄'),
-      wide ? h('span', { className: 'orrt-sideBtnLabel' }, t('sidebarOpen')) : null)
+      wide ? h('span', { className: 'orrt-sideBtnLabel' }, t('sidebarOpen')) : null,
+      value !== null && value.recoveryPending === true
+        ? h('span', { className: 'orrt-panelTag', role: 'status' }, '!')
+        : null)
     }
 
     function ComposerNotice(props) {
       const t = usePluginT()
       const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
-      const { value } = useTelemetry(sessionId)
+      const { value, refresh } = useTelemetry(sessionId)
       const [dismissed, setDismissed] = useState(null)
+      const [feedback, setFeedback] = useState('')
+      useEffect(() => {
+        if (feedback === '') return undefined
+        const timer = setTimeout(() => setFeedback(''), 8000)
+        return () => clearTimeout(timer)
+      }, [feedback])
+      const onRecoveryDone = useCallback((action) => {
+        setFeedback(t(recoveryDoneKey(action)))
+      }, [t])
+      const recovery = useRecoveryAction(t, onRecoveryDone, refresh)
       if (value !== null && value.sidebar === false) return null
       const warnings = Array.isArray(value?.telemetry?.warnings) ? value.telemetry.warnings : []
       const latest = warnings[0]
-      if (latest === undefined || dismissed === latest.at) return null
-      return h('div', { className: 'orrt-noticeWrap' },
-        h('div', { className: 'orrt-notice', role: 'status' },
+      const recoveryState = value?.recovery ?? {}
+      const offers = Array.isArray(recoveryState.offers) ? recoveryState.offers : []
+      const overrides = Array.isArray(recoveryState.overrides) ? recoveryState.overrides : []
+      const durations = Array.isArray(value?.recoveryDurationsMs) ? value.recoveryDurationsMs : RECOVERY_DURATIONS_MS
+      const defaultDurationMs = Number.isFinite(value?.defaultRecoveryMs) ? value.defaultRecoveryMs : DEFAULT_RECOVERY_MS
+      const genericWarning = latest !== undefined
+        && latest.kind !== 'no-option' && latest.kind !== 'recovery-offer'
+        && dismissed !== latest.at ? latest : undefined
+      const nodes = []
+      overrides.forEach((override, index) => {
+        nodes.push(h(RecoveryActiveCard, {
+          key: `override:${override.route}\u0000${override.model}:${index}`,
+          t, override, busy: recovery.busy, run: recovery.run,
+        }))
+      })
+      offers.forEach((offer, index) => {
+        nodes.push(h(RecoveryOfferCard, {
+          key: `offer:${offer.route}\u0000${offer.model}:${index}`,
+          t, offer, busy: recovery.busy, run: recovery.run,
+          durations, defaultDurationMs, hasActiveOverride: overrides.length > 0,
+        }))
+      })
+      if (feedback !== '') {
+        nodes.push(h('div', { key: 'feedback', className: 'orrt-notice', role: 'status' },
+          h('span', { className: 'orrt-noticeText orrt-recoveryOk' }, feedback)))
+      }
+      if (recovery.error !== '') {
+        nodes.push(h('div', { key: 'error', className: 'orrt-notice', role: 'alert' },
+          h('span', { className: 'orrt-noticeText orrt-recoveryError' }, recovery.error)))
+      }
+      if (genericWarning !== undefined) {
+        nodes.push(h('div', { key: `warning:${genericWarning.at}`, className: 'orrt-notice', role: 'status' },
           h('div', { className: 'orrt-noticeText' },
-            h('strong', null, `${t('noticeTitle')}: `), warningText(t, latest)),
+            h('strong', null, `${t('noticeTitle')}: `), warningText(t, genericWarning)),
           h('button', {
             type: 'button', className: 'orrt-panelDismiss', 'aria-label': t('noticeDismiss'),
-            onClick: () => setDismissed(latest.at),
+            onClick: () => setDismissed(genericWarning.at),
           }, '×')))
+      }
+      if (nodes.length === 0) return null
+      return h('div', { className: 'orrt-noticeWrap' }, nodes)
     }
 
     function SidebarTabTitle() {

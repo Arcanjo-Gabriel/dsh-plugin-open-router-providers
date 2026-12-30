@@ -48,6 +48,7 @@ export const inject = ['llm']
 const STATE_PATH = '/api/openrouter-routing/state'
 const PROVIDERS_PATH = '/api/openrouter-routing/providers'
 const LANGUAGE_PATH = '/api/openrouter-routing/language'
+const RECOVERY_PATH = '/api/openrouter-routing/recovery'
 const LANGUAGES = ['auto', 'en', 'fr', 'pt']
 const OPENROUTER_API = 'https://openrouter.ai/api/v1'
 const PROVIDER_CACHE_MS = 10 * 60 * 1000
@@ -422,15 +423,15 @@ function computeHiddenProfiles(ctx, config, ownAdapter, onProviderEvent) {
             }))
           if (pinned.length > 0) addHiddenRoute(hiddenRouteFor(route, slug), pinned)
         }
-        if (settings.adaptive.paidFallback) {
-          const fallback = selected
-            .filter(({ rule }) => rule?.providers?.length > 0)
-            .map(({ model, rule }) => ({
-              model,
-              routing: { order: [...rule.providers], allow_fallbacks: true },
-            }))
-          if (fallback.length > 0) addHiddenRoute(hiddenRouteFor(route, FALLBACK_SLUG), fallback)
-        }
+        // Registered even when paidFallback is off: the temporary
+        // allow-fallback recovery uses the same ordered-with-fallback route.
+        const fallback = selected
+          .filter(({ rule }) => rule?.providers?.length > 0)
+          .map(({ model, rule }) => ({
+            model,
+            routing: { order: [...rule.providers], allow_fallbacks: true },
+          }))
+        if (fallback.length > 0) addHiddenRoute(hiddenRouteFor(route, FALLBACK_SLUG), fallback)
       }
     }
   }
@@ -626,10 +627,11 @@ export function apply(ctx, config) {
   const breaker = createBreaker()
   const jsonl = createJsonlLog({ logger: ctx.logger })
   if (readSettings(config).log) jsonl.prune()
-  // Policy-level safety net: repeated whole-request failures pause adaptive
-  // interception so the user's configured OpenRouter route keeps working.
-  let failureStreak = 0
-  let safeMode = null
+  // Manual recovery, scoped by originating OpenRouter route + model. Nothing
+  // here changes the configured rule or is persisted into the profile.
+  const recoveryOffers = new Map()
+  const timedRecovery = new Map()
+  const recoveryKeyFor = (route, modelId) => `${route}\u0000${modelId}`
   let lastPolicyKey = ''
   // Last provider that served a request successfully, per route/model. When
   // the configured list starts with providers that keep failing, the walk
@@ -704,35 +706,121 @@ export function apply(ctx, config) {
   }
 
   const policyKeyOf = (settings) => JSON.stringify({
+    enabled: settings.enabled,
     rules: settings.rules,
     // Only policy fields that affect routing; a language or sidebar change
     // must not drop the healthy memory.
     adaptive: settings.adaptive,
   })
 
-  const notePolicySuccess = () => { failureStreak = 0 }
+  const syncPolicy = (settings) => {
+    const policyKey = policyKeyOf(settings)
+    if (policyKey === lastPolicyKey) return
+    lastPolicyKey = policyKey
+    // Editing the rule or the adaptive policy is an explicit reset: clear
+    // breaker cooldowns/streaks, sticky memory and manual recovery choices.
+    breaker.reset()
+    stickyProvider.clear()
+    writeGuardWarned.clear()
+    recoveryOffers.clear()
+    timedRecovery.clear()
+  }
 
-  const notePolicyFailure = (sessionId, reason) => {
-    failureStreak += 1
-    if (failureStreak < LIMITS.autoDisableAfter) return
-    const now = Date.now()
-    failureStreak = 0
-    const rawReason = String(reason || 'all configured providers failed').slice(0, 200)
-    const reasonCode = rawReason === 'all configured providers failed' ? 'errorAllProvidersFailed' : undefined
-    safeMode = {
-      at: now,
-      until: now + LIMITS.safeModeMs,
-      reason: rawReason,
-      reasonCode,
-    }
-    addWarning(sessionId, {
-      kind: 'auto-disabled',
-      n: Math.ceil(LIMITS.safeModeMs / 60000),
-      count: LIMITS.autoDisableAfter,
-      reason: rawReason,
-      ...(reasonCode === undefined ? {} : { reasonCode }),
-      message: `OpenRouter adaptive routing paused for ${Math.ceil(LIMITS.safeModeMs / 60000)} min after ${LIMITS.autoDisableAfter} consecutive failed requests (${safeMode.reason}). Requests now use the OpenRouter route directly; check the credential/model/providers or edit the plugin configuration to resume earlier.`,
+  const clearRecoveryOffer = (route, modelId) => {
+    recoveryOffers.delete(recoveryKeyFor(route, modelId))
+  }
+
+  const offerRecovery = (sessionId, { route, modelId, reason, tried, order, attempted, maxAttempts, lastError }) => {
+    const key = recoveryKeyFor(route, modelId)
+    const attemptedList = Array.isArray(tried) ? [...tried] : []
+    const orderedList = Array.isArray(order) ? [...order] : attemptedList
+    recoveryOffers.set(key, {
+      route,
+      model: modelId,
+      reason: String(reason || 'all configured providers failed').slice(0, 300),
+      tried: attemptedList,
+      order: orderedList,
+      attempted: Number.isFinite(attempted) ? attempted : 0,
+      maxAttempts: Number.isFinite(maxAttempts) ? maxAttempts : 0,
+      lastError: String(lastError || '').slice(0, 600),
+      at: Date.now(),
     })
+    if (sessionId !== undefined) {
+      addWarning(sessionId, {
+        kind: 'recovery-offer',
+        route,
+        model: modelId,
+        tried: attemptedList,
+        order: orderedList,
+        attempted,
+        lastError: String(lastError || '').slice(0, 600),
+        reason: String(reason || 'all configured providers failed').slice(0, 300),
+        message: `No configured provider for ${modelId} succeeded. Choose retry, direct OpenRouter or temporary fallback in the recovery notice.`,
+      })
+    }
+  }
+
+  const recoverySnapshot = (now = Date.now()) => {
+    for (const [key, entry] of timedRecovery) {
+      if (entry.until <= now) timedRecovery.delete(key)
+    }
+    const recoveries = [...timedRecovery.values()]
+      .sort((a, b) => a.until - b.until)
+      .map((entry) => ({ ...entry, remainingMs: Math.max(0, entry.until - now) }))
+    const offers = [...recoveryOffers.values()].sort((a, b) => b.at - a.at)
+    return {
+      offers,
+      overrides: recoveries,
+      pending: offers.length,
+    }
+  }
+
+  const applyRecoveryAction = (input) => {
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+      throw codedError('errorRecoveryInvalid', 'invalid recovery payload')
+    }
+    const route = typeof input.route === 'string' ? input.route.trim() : ''
+    const modelId = typeof input.model === 'string' ? input.model.trim() : ''
+    const action = typeof input.action === 'string' ? input.action : ''
+    if (route.length === 0 || route.length > 200 || modelId.length === 0 || modelId.length > 300) {
+      throw codedError('errorRecoveryInvalid', 'invalid recovery target')
+    }
+    if (!['retry-first', 'direct', 'allow-fallback', 'clear'].includes(action)) {
+      throw codedError('errorRecoveryInvalid', 'invalid recovery action')
+    }
+    syncPolicy(readSettings(config))
+    const key = recoveryKeyFor(route, modelId)
+    if (!recoveryOffers.has(key) && !timedRecovery.has(key)) {
+      throw codedError('errorRecoveryUnknown', 'no recovery choice is pending for this model')
+    }
+    const now = Date.now()
+    const timed = action === 'direct' || action === 'allow-fallback'
+    let durationMs = LIMITS.defaultRecoveryMs
+    if (timed) {
+      if (input.durationMs !== undefined) {
+        if (!Number.isFinite(input.durationMs) || !LIMITS.recoveryDurationsMs.includes(input.durationMs)) {
+          throw codedError('errorRecoveryDuration', 'invalid recovery duration')
+        }
+        durationMs = input.durationMs
+      }
+      recoveryOffers.delete(key)
+      timedRecovery.set(key, {
+        route,
+        model: modelId,
+        mode: action,
+        startedAt: now,
+        until: now + durationMs,
+        durationMs,
+      })
+    } else if (action === 'retry-first') {
+      recoveryOffers.delete(key)
+      timedRecovery.delete(key)
+      stickyProvider.delete(key)
+      breaker.resetPrefix(`${route}\u0000${modelId}\u0000`)
+    } else {
+      timedRecovery.delete(key)
+    }
+    return recoverySnapshot(now)
   }
 
   /** Read upstream provider, router metadata, headers and usage from raw OpenRouter payloads. */
@@ -928,7 +1016,7 @@ export function apply(ctx, config) {
     const actual = actualCostUsd(attempt.rawUsage)
     let estimated = null
     const catalog = catalogFor(info.model)
-    if (catalog !== undefined && tokens !== null && info.kind !== 'paid-fallback') {
+    if (catalog !== undefined && tokens !== null && info.kind !== 'paid-fallback' && info.kind !== 'temporary-fallback') {
       const entry = Array.isArray(catalog.providers)
         ? catalog.providers.find((provider) => provider !== null && provider.slug === info.slug)
         : undefined
@@ -951,13 +1039,13 @@ export function apply(ctx, config) {
       sessionId: typeof info.sessionId === 'string' ? info.sessionId : null,
       route: info.route,
       model: info.model,
-      requestedProvider: info.kind === 'paid-fallback' ? 'openrouter-fallback' : info.slug,
+      requestedProvider: info.kind === 'paid-fallback' || info.kind === 'temporary-fallback' ? 'openrouter-fallback' : info.slug,
       attemptProvider: info.slug,
       effectiveProvider: attempt.provider ?? null,
       effectiveProviderSource: attempt.provider !== undefined ? 'api' : 'missing',
       kind: info.kind,
       attemptIndex: info.attemptIndex,
-      fallback: info.attemptIndex > 0 || info.kind === 'paid-fallback' || openrouterFallback,
+      fallback: info.attemptIndex > 0 || info.kind === 'paid-fallback' || info.kind === 'temporary-fallback' || openrouterFallback,
       fallbackReason: info.fallbackReason ?? null,
       status: outcome,
       finishKind: extra.finishKind ?? attempt.finishKind ?? null,
@@ -1137,10 +1225,12 @@ export function apply(ctx, config) {
   }
 
   /** Adaptive multi-candidate path: user order, sequential, fallback only pre-content. */
-  async function* adaptiveStream(options, provider, modelId, rule, settings) {
+  async function* adaptiveStream(options, provider, modelId, rule, settings, temporaryFallback = false) {
     const configured = orderCandidates(rule.providers, undefined, settings.adaptive.grace)
     const stickyKey = stickyKeyFor(provider, modelId)
-    const stickyEntry = settings.adaptive.sticky ? stickyProvider.get(stickyKey) : undefined
+    // "Keep my order, allow fallback" must start at the top of the list; the
+    // sticky shortcut is skipped for that temporary mode only.
+    const stickyEntry = settings.adaptive.sticky && !temporaryFallback ? stickyProvider.get(stickyKey) : undefined
     const stickyFresh = stickyEntry !== undefined && Date.now() - stickyEntry.at < LIMITS.stickyMs
     if (stickyEntry !== undefined && !stickyFresh) stickyProvider.delete(stickyKey)
     const sticky = stickyFresh ? stickyEntry.slug : undefined
@@ -1156,6 +1246,7 @@ export function apply(ctx, config) {
     const baseReason = rule.allowFallbacks === true ? 'rule-allows-openrouter-fallbacks' : null
     let lastError = ''
     let attempted = 0
+    const attemptedSlugs = []
     let writeWarned = false
     const nowAtStart = Date.now()
     const allCooling = candidates.length > 0 && candidates.every((candidate) =>
@@ -1243,6 +1334,7 @@ export function apply(ctx, config) {
         terminalYielded: false,
       }
       attempted += 1
+      attemptedSlugs.push(slug)
       const cacheKey = cacheKeyFor(slug)
 
       if (attempted > 1) warnWriteGuard(slug)
@@ -1290,7 +1382,7 @@ export function apply(ctx, config) {
             }
           }
           recordAttempt(settings, info, attempt, 'ok', { finishKind: attempt.finishKind, breakerReason })
-          notePolicySuccess()
+          clearRecoveryOffer(provider, modelId)
           return
         }
         // Content already reached the caller: never replay on another provider.
@@ -1401,23 +1493,27 @@ export function apply(ctx, config) {
       })
     }
 
-    if (settings.adaptive.paidFallback) {
+    const autoFallback = settings.adaptive.paidFallback === true
+    if (autoFallback || temporaryFallback) {
       warnWriteGuard('OpenRouter fallback')
-      addWarning(sessionId, {
-        kind: 'paid-fallback',
-        message: 'All configured providers failed or are cooling down; trying OpenRouter fallback (may use a paid provider).',
-        route: provider, model: modelId, reason: lastError || 'exhausted',
-      })
+      if (autoFallback) {
+        addWarning(sessionId, {
+          kind: 'paid-fallback',
+          message: 'All configured providers failed or are cooling down; trying OpenRouter fallback (may use a paid provider).',
+          route: provider, model: modelId, reason: lastError || 'exhausted',
+        })
+      }
+      const fallbackKind = temporaryFallback ? 'temporary-fallback' : 'paid-fallback'
       const info = {
         route: provider,
         model: modelId,
         slug: FALLBACK_SLUG,
-        kind: 'paid-fallback',
+        kind: fallbackKind,
         attemptIndex: attempted,
         sessionId,
         settings,
         cacheWarm: false,
-        fallbackReason: `paid-fallback:${lastError.slice(0, 140)}`,
+        fallbackReason: `${fallbackKind}:${lastError.slice(0, 140)}`,
       }
       const now = Date.now()
       const attempt = {
@@ -1433,13 +1529,24 @@ export function apply(ctx, config) {
       if (attempt.committed && outcome === 'ok') {
         if (settings.adaptive.breaker) breaker.recordSuccess(`${provider}\u0000${modelId}\u0000__fallback__`, Date.now())
         recordAttempt(settings, info, attempt, 'ok', { finishKind: attempt.finishKind })
-        notePolicySuccess()
+        clearRecoveryOffer(provider, modelId)
         return
       }
       recordAttempt(settings, info, attempt, outcome === 'aborted' ? 'aborted' : 'error', {
         finishKind: attempt.finishKind, error: attempt.error ?? 'fallback failed',
       })
-      if (outcome !== 'aborted') notePolicyFailure(sessionId, attempt.error ?? 'fallback failed')
+      if (outcome !== 'aborted') {
+        offerRecovery(sessionId, {
+          route: provider,
+          modelId,
+          reason: `temporary fallback failed: ${lastError || 'unknown'}`,
+          order: candidates,
+          tried: [...attemptedSlugs, 'OpenRouter fallback'],
+          attempted,
+          maxAttempts: candidates.length,
+          lastError: attempt.error ?? 'fallback failed',
+        })
+      }
       if (attempt.committed) {
         if (outcome !== 'aborted' && !attempt.terminalYielded) {
           yield { type: 'finish', reason: { kind: 'error', failure: { message: attempt.error ?? 'fallback failed after streaming started', code: 'PI_AI_ERROR' } } }
@@ -1460,14 +1567,23 @@ export function apply(ctx, config) {
       return
     }
 
-    notePolicyFailure(sessionId, lastError || message)
+    offerRecovery(sessionId, {
+      route: provider,
+      modelId,
+      reason: lastError || 'all configured providers failed',
+      order: candidates,
+      tried: attemptedSlugs,
+      attempted,
+      maxAttempts: candidates.length,
+      lastError: lastError || message,
+    })
 
     yield {
       type: 'finish',
       reason: {
         kind: 'error',
         failure: {
-          message: `${message} Paid fallback is disabled; enable adaptive.paidFallback to allow it.`,
+          message: `${message} Paid fallback is disabled, so the request stopped before using an unlisted provider. Choose retry, direct OpenRouter or temporary fallback in the recovery notice.`,
           code: 'PI_AI_ERROR',
         },
       },
@@ -1484,24 +1600,9 @@ export function apply(ctx, config) {
     const rule = findRule(settings.rules, provider, modelId)
     if (routingFromRule(rule) === undefined) return next()
 
-    // Editing the rules/adaptive policy resets the failure streak and any
-    // automatic pause, so the user can always resume immediately.
-    const policyKey = policyKeyOf(settings)
-    if (policyKey !== lastPolicyKey) {
-      lastPolicyKey = policyKey
-      failureStreak = 0
-      safeMode = null
-      // Editing the rule or the adaptive policy is an explicit reset: clear
-      // breaker cooldowns/streaks and the sticky provider so the new order and
-      // settings take effect immediately.
-      breaker.reset()
-      stickyProvider.clear()
-      writeGuardWarned.clear()
-    }
-    if (safeMode !== null) {
-      if (Date.now() < safeMode.until) return next()
-      safeMode = null
-    }
+    // Editing the rules/adaptive policy is an explicit reset of breaker,
+    // sticky memory and any manual recovery choice.
+    syncPolicy(settings)
 
     // A rule without explicit providers stays untouched even when adaptive is on.
     if (rule.providers.length === 0) return next()
@@ -1518,14 +1619,21 @@ export function apply(ctx, config) {
       return ctx.llm.stream({ ...options, provider: hiddenRoute })
     }
 
+    const recoveryKey = recoveryKeyFor(provider, modelId)
+    const override = timedRecovery.get(recoveryKey)
+    if (override !== undefined && override.until <= Date.now()) timedRecovery.delete(recoveryKey)
+    const activeOverride = override !== undefined && override.until > Date.now() ? override : undefined
+    if (activeOverride?.mode === 'direct') return next()
+
     // Warm the catalog lazily for cost estimates; never blocks the request and
     // never reorders providers.
     void ensureCatalog(modelId)
-    return adaptiveStream(options, provider, modelId, rule, settings)
+    return adaptiveStream(options, provider, modelId, rule, settings, activeOverride?.mode === 'allow-fallback')
   })
 
   const describe = (sessionId) => {
     const settings = readSettings(config)
+    syncPolicy(settings)
     let defaultSelection = null
     try {
       defaultSelection = ctx.get('agentDefaultModel')?.currentSelection() ?? null
@@ -1565,17 +1673,10 @@ export function apply(ctx, config) {
         minTokPerSec: LIMITS.minTokPerSec,
         largeContextTokens: LIMITS.largeContextTokens,
       },
-      safeMode: safeMode === null ? null : {
-        active: Date.now() < safeMode.until,
-        until: safeMode.until,
-        retryAfterMs: Math.max(0, safeMode.until - Date.now()),
-        reason: safeMode.reason,
-        ...(safeMode.reasonCode === undefined ? {} : { reasonCode: safeMode.reasonCode }),
-      },
-      autoDisablePolicy: {
-        afterFailures: LIMITS.autoDisableAfter,
-        pauseMs: LIMITS.safeModeMs,
-      },
+      recovery: recoverySnapshot(),
+      recoveryPending: recoveryOffers.size > 0,
+      recoveryDurationsMs: LIMITS.recoveryDurationsMs,
+      defaultRecoveryMs: LIMITS.defaultRecoveryMs,
       telemetry: latestSession !== undefined
         ? {
           sessionId: latestSession.id,
@@ -1644,6 +1745,30 @@ export function apply(ctx, config) {
         }
       },
     }), 'openrouter-routing: state endpoint')
+
+    webCtx.effect(() => webServer.register({
+      kind: 'exact',
+      path: RECOVERY_PATH,
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          res.writeHead(405, { allow: 'POST' })
+          res.end()
+          return
+        }
+        try {
+          const raw = await readRequestBody(req)
+          const input = raw.length === 0 ? {} : JSON.parse(raw)
+          applyRecoveryAction(input)
+          sendJson(res, 200, describe(parseSessionParam(req)))
+        } catch (error) {
+          sendJson(res, 400, {
+            error: messageOf(error),
+            ...(typeof error?.code === 'string' ? { errorCode: error.code } : {}),
+            ...(error?.params !== undefined ? { errorParams: error.params } : {}),
+          })
+        }
+      },
+    }), 'openrouter-routing: recovery choices endpoint')
 
     webCtx.effect(() => webServer.register({
       kind: 'exact',

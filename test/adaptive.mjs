@@ -52,6 +52,7 @@ const plugin = await import(pathToFileURL(join(stubs, 'index.js')).href)
 const adaptive = await import(pathToFileURL(join(stubs, 'lib', 'adaptive.js')).href)
 
 const MODEL = 'deepseek/deepseek-v4.1-flash-1214'
+const OTHER_MODEL = 'other/model'
 const defaults = {
   enabled: true, cache: true, grace: true, breaker: true, writeGuard: true, paidFallback: false,
 }
@@ -83,7 +84,10 @@ function makeFixture(options = {}) {
   const sourceProvider = {
     id: 'or',
     name: 'OpenRouter',
-    getModels: () => [{ id: MODEL, name: MODEL, api: 'openai-completions', provider: 'or', baseUrl: 'https://openrouter.ai/api/v1', contextWindow: 1000000, input: ['text'] }],
+    getModels: () => [MODEL, OTHER_MODEL].map((id) => ({
+      id, name: id, api: 'openai-completions', provider: 'or',
+      baseUrl: 'https://openrouter.ai/api/v1', contextWindow: 1000000, input: ['text'],
+    })),
     stream: (model, _context, callOptions) => scriptedStream(model, callOptions),
     streamSimple: () => { throw new Error('unused') },
     auth: {},
@@ -194,6 +198,27 @@ function makeFixture(options = {}) {
       await route.handler({ method: 'GET', url: '/api/openrouter-routing/state' + query }, { writeHead() {}, end(value) { body = value } })
       return JSON.parse(body)
     },
+    async recovery(body, query = '') {
+      const route = routes.get('/api/openrouter-routing/recovery')
+      assert.ok(route, 'recovery route registered')
+      let status = 0
+      let payload = ''
+      const req = {
+        method: 'POST',
+        url: '/api/openrouter-routing/recovery' + query,
+        on(event, handler) {
+          if (event === 'data' && body !== undefined) handler(Buffer.from(JSON.stringify(body)))
+          if (event === 'end') handler()
+          return req
+        },
+        destroy() {},
+      }
+      await route.handler(req, {
+        writeHead(code) { status = code },
+        end(value) { payload = value },
+      })
+      return { status, json: payload ? JSON.parse(payload) : undefined }
+    },
   }
 }
 
@@ -203,9 +228,10 @@ async function collect(iterable) {
   return chunks
 }
 
-const userTurn = (text = 'hello') => ({
+const userTurn = (text = 'hello', overrides = {}) => ({
   provider: 'or', model: MODEL, sessionId: 's1',
   messages: [{ role: 'user', content: [{ type: 'text', text }] }],
+  ...overrides,
 })
 
 function withTime(fn) {
@@ -257,6 +283,10 @@ test('paidFallback=false stops after the configured list and never calls OpenRou
   assert.deepEqual(fx.calls.map((c) => c.slug), ['p1', 'p2'])
   const state = await fx.state()
   assert.ok(state.telemetry.warnings.some((w) => w.kind === 'no-option'))
+  assert.equal(state.recovery.offers.length, 1, 'an actionable recovery offer is recorded')
+  assert.equal(state.recovery.offers[0].model, MODEL)
+  assert.deepEqual(state.recovery.offers[0].tried, ['p1', 'p2'])
+  assert.equal(state.recovery.overrides.length, 0, 'no automatic routing change')
   assert.equal(state.telemetry.last.status, 'error')
 })
 
@@ -269,6 +299,7 @@ test('paidFallback=true makes one final OpenRouter fallback call after the list'
   assert.equal(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'paid-ok')
   assert.deepEqual(fx.calls.map((c) => c.slug), ['p1', 'p2', 'order:p1,p2'])
   assert.deepEqual(fx.calls[2].routing, { order: ['p1', 'p2'], allow_fallbacks: true })
+  assert.equal((await fx.state()).recovery.offers.length, 0, 'automatic fallback success needs no recovery choice')
 })
 
 test('after content is emitted there is no fallback to another provider', async () => {
@@ -492,37 +523,323 @@ test('when every candidate is cooling down the first configured one is probed', 
       assert.equal(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'ok')
       assert.deepEqual(fx.calls.slice(before).map((c) => c.slug), ['p1'])
       const state = await fx.state()
-      assert.equal(state.safeMode, null)
+      assert.equal(state.recovery.offers.length, 0)
+      assert.equal(state.recovery.overrides.length, 0)
     } finally {
       adaptive.LIMITS.ttftMs = previous
     }
   })
 })
 
-test('auto-disables adaptive routing after repeated exhausted requests, warns and resumes', async () => {
+test('exhausted providers create an actionable offer and never switch routing silently', async () => {
+  const fx = makeFixture()
+  fx.behavior('p1', [{ error: 'boom-1' }])
+  fx.behavior('p2', [{ error: 'boom-2' }])
+  const first = await collect(fx.dispatch(userTurn('first')))
+  assert.equal(first.at(-1).reason.kind, 'error')
+  let state = await fx.state()
+  assert.equal(state.recovery.offers.length, 1)
+  const offer = state.recovery.offers[0]
+  assert.equal(offer.route, 'or')
+  assert.equal(offer.model, MODEL)
+  assert.deepEqual(offer.tried, ['p1', 'p2'])
+  assert.equal(offer.attempted, 2)
+  assert.equal(offer.maxAttempts, 2)
+  assert.match(offer.lastError, /boom-2/)
+  assert.equal(state.recovery.overrides.length, 0, 'failure did not change the routing mode')
+  assert.ok(state.telemetry.warnings.some((w) => w.kind === 'recovery-offer'))
+
+  const before = fx.calls.length
+  const second = await collect(fx.dispatch(userTurn('second')))
+  assert.equal(second.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'ok')
+  assert.deepEqual(fx.calls.slice(before).map((c) => c.slug), ['p1'], 'next request still uses the configured list')
+  state = await fx.state()
+  assert.equal(state.recovery.offers.length, 0, 'a successful routed request clears the offer')
+})
+
+test('an offer separates the configured order from providers actually tried, skipping cooling ones', async () => {
   await withTime(async ({ advance }) => {
-    const fx = makeFixture({ adaptiveConfig: { ...defaults, breaker: false } })
-    fx.behavior('p1', [{ error: 'down 1' }, { error: 'down 2' }, { error: 'down 3' }])
-    fx.behavior('p2', [{ error: 'down 1' }, { error: 'down 2' }, { error: 'down 3' }])
-    for (let i = 0; i < 3; i += 1) {
-      const chunks = await collect(fx.dispatch({ ...userTurn(`fail-${i}`), sessionId: 's-fail' }))
-      assert.equal(chunks.at(-1).reason.kind, 'error')
-    }
-    let state = await fx.state('?session=s-fail')
-    assert.equal(state.safeMode.active, true)
-    assert.ok(state.safeMode.until > Date.now())
-    assert.ok(state.telemetry.warnings.some((w) => w.kind === 'auto-disabled'), 'user is warned')
-    const callsBefore = fx.calls.length
-    const direct = await collect(fx.dispatch({ ...userTurn('bypass'), sessionId: 's-fail' }))
-    assert.equal(direct.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'direct')
-    assert.equal(fx.calls.length, callsBefore, 'plugin stopped intercepting while paused')
-    advance(adaptive.LIMITS.safeModeMs + 1)
-    const resumed = await collect(fx.dispatch({ ...userTurn('resume'), sessionId: 's-fail' }))
-    assert.ok(resumed.some((c) => c.type === 'text-delta'))
-    assert.ok(fx.calls.length > callsBefore, 'routing resumes after the pause')
-    state = await fx.state('?session=s-fail')
-    assert.equal(state.safeMode, null)
+    const fx = makeFixture()
+    fx.behavior('p1', [{ error: 'first p1 down' }])
+    fx.behavior('p2', [{ chunks: [{ type: 'text-delta', index: 0, text: 'from-p2' }], provider: 'P2' }])
+    await collect(fx.dispatch(userTurn('one')))
+    // p1 failed once with error kind; threshold 2 is not reached yet. Force its
+    // immediate cooldown through a rate-limit failure on the next request.
+    fx.behavior('p1', [{ error: '429 rate limited' }])
+    fx.behavior('p2', [{ error: 'p2 down' }])
+    await collect(fx.dispatch(userTurn('two')))
+    let state = await fx.state()
+    const offerAfterP1Cooling = state.recovery.offers[0]
+    assert.equal(offerAfterP1Cooling.attempted, 2)
+    assert.deepEqual(offerAfterP1Cooling.order, ['p2', 'p1'], 'sticky p2 is first in the order')
+    assert.deepEqual(offerAfterP1Cooling.tried, ['p2', 'p1'], 'both were really attempted on this request')
+
+    // Next request: p1 is cooling down, p2 is tried and fails; the offer must
+    // not claim p1 was tried in this request.
+    advance(1000)
+    fx.behavior('p2', [{ error: 'p2 still down' }])
+    const beforeCalls = fx.calls.length
+    await collect(fx.dispatch(userTurn('three')))
+    assert.deepEqual(fx.calls.slice(beforeCalls).map((c) => c.slug), ['p2'], 'p1 is skipped while cooling')
+    state = await fx.state()
+    const offerSkipping = state.recovery.offers[0]
+    assert.equal(offerSkipping.attempted, 1)
+    assert.deepEqual(offerSkipping.tried, ['p2'], 'tried only lists what was attempted')
+    assert.deepEqual(offerSkipping.order, ['p2', 'p1'], 'order still shows the configured list')
   })
+})
+
+test('an offer for the same model on another route stays isolated', async () => {
+  const fx = makeFixture({ rules: [{ model: MODEL, mode: 'order', providers: ['p1', 'p2'], allowFallbacks: false }] })
+  // Register a second OpenRouter route with the same model id.
+  const otherProvider = {
+    id: 'other-or', name: 'Other OpenRouter',
+    getModels: () => [{ id: MODEL, name: MODEL, api: 'openai-completions', provider: 'other-or', baseUrl: 'https://openrouter.ai/api/v1', contextWindow: 1000000, input: ['text'] }],
+    stream: () => { throw new Error('unused') }, streamSimple: () => { throw new Error('unused') }, auth: {},
+  }
+  fx.ctx.llm.adapters.set('other-or', {
+    adapter: {
+      config: {
+        profiles: () => new Map([['other-or', {
+          provider: 'other-or', displayName: 'Other OpenRouter', piProvider: otherProvider,
+          configuredMaxTokens: new Map(), modelErrors: new Map(), retryPolicy: {},
+          baseURL: 'https://openrouter.ai/api/v1', apiKeyEnv: 'OR_KEY2',
+          maxRequestImageBytes: 100, maxRequestImages: 5, imageOffloadCountQuantum: 1, streamIdleTimeoutMs: 100000,
+        }]]),
+        resolveApiKey: async () => 'k', auth: { credentials: {}, authContext: {} },
+        prepareHeaders: (request, headers) => headers,
+      },
+      stream: () => (async function* () {
+        yield { type: 'text-delta', text: 'other-route-direct' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })(),
+    },
+    provider: { id: 'other-or', name: 'Other OpenRouter' }, retryPolicy: {},
+  })
+  fx.events.emit('llm/adapters-updated')
+  fx.behavior('p1', [{ error: 'down' }])
+  fx.behavior('p2', [{ error: 'down' }])
+  await collect(fx.dispatch(userTurn('first-route')))
+  await collect(fx.dispatch(userTurn('second-route', { provider: 'other-or', sessionId: 's2' })))
+  const state = await fx.state()
+  const offers = state.recovery.offers.filter((entry) => entry.model === MODEL)
+  assert.deepEqual(offers.map((entry) => entry.route).sort(), ['or', 'other-or'])
+  assert.equal(state.recoveryPending, true)
+
+  const result = await fx.recovery({ route: 'other-or', model: MODEL, action: 'direct' })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.recovery.overrides.length, 1)
+  assert.equal(result.json.recovery.overrides[0].route, 'other-or')
+  assert.equal(result.json.recovery.offers.some((entry) => entry.route === 'or'), true, 'offer on the first route is untouched')
+  assert.equal(result.json.recoveryPending, true)
+})
+
+test('retry-first resets sticky and cooldowns only for the selected model', async () => {
+  const rules = [
+    { model: MODEL, route: 'or', mode: 'order', providers: ['p1', 'p2'], allowFallbacks: false },
+    { model: OTHER_MODEL, route: 'or', mode: 'order', providers: ['p1', 'p2'], allowFallbacks: false },
+  ]
+  const fx = makeFixture({ rules })
+  const otherTurn = (text) => userTurn(text, { model: OTHER_MODEL, sessionId: 's-other' })
+
+  // MODEL first succeeds on p2, which becomes sticky; p1 accumulates a failure.
+  fx.behavior('p1', [{ error: 'first p1 down' }])
+  fx.behavior('p2', [{ chunks: [{ type: 'text-delta', index: 0, text: 'from-p2' }], provider: 'P2' }])
+  await collect(fx.dispatch(userTurn('one')))
+  let state = await fx.state()
+  assert.ok(state.stickyProviders.some((entry) => entry.model === MODEL && entry.provider === 'p2'))
+
+  // Both configured providers fail on MODEL: sticky p2 is tried first, then p1.
+  fx.behavior('p1', [{ error: 'p1 down again' }])
+  fx.behavior('p2', [{ error: 'p2 down again' }])
+  await collect(fx.dispatch(userTurn('two')))
+  state = await fx.state()
+  assert.ok(state.recovery.offers.some((entry) => entry.model === MODEL))
+  assert.ok(state.breakers.some((entry) => entry.key.includes(MODEL) && entry.key.endsWith('p1')), 'MODEL p1 is cooling')
+
+  // A different model also has cooling breakers and its own offer.
+  fx.behavior('p1', [{ error: 'other p1 1' }, { error: 'other p1 2' }])
+  fx.behavior('p2', [{ error: 'other p2 1' }, { error: 'other p2 2' }])
+  await collect(fx.dispatch(otherTurn('other-1')))
+  await collect(fx.dispatch(otherTurn('other-2')))
+  state = await fx.state()
+  assert.ok(state.recovery.offers.some((entry) => entry.model === OTHER_MODEL))
+  assert.ok(state.breakers.some((entry) => entry.key.includes(OTHER_MODEL) && entry.key.endsWith('p1')))
+
+  const result = await fx.recovery({ route: 'or', model: MODEL, action: 'retry-first' })
+  assert.equal(result.status, 200)
+  state = result.json
+  assert.equal(state.recovery.offers.some((entry) => entry.model === MODEL), false)
+  assert.equal(state.recovery.offers.some((entry) => entry.model === OTHER_MODEL), true)
+  assert.equal(state.breakers.some((entry) => entry.key.includes(MODEL)), false, 'MODEL cooldowns cleared')
+  assert.equal(state.breakers.some((entry) => entry.key.includes(OTHER_MODEL)), true, 'other model untouched')
+  assert.equal(state.stickyProviders.some((entry) => entry.model === MODEL), false, 'sticky provider cleared')
+
+  const before = fx.calls.length
+  fx.behavior('p1', [{ chunks: [{ type: 'text-delta', index: 0, text: 'from-p1' }], provider: 'P1' }])
+  const chunks = await collect(fx.dispatch(userTurn('retry')))
+  assert.equal(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'from-p1')
+  assert.deepEqual(fx.calls.slice(before).map((c) => c.slug), ['p1'], 'retry starts at the first configured provider')
+})
+
+test('direct override is per model, can be cleared, and expires automatically', async () => {
+  await withTime(async ({ advance }) => {
+    const rules = [
+      { model: MODEL, route: 'or', mode: 'order', providers: ['p1', 'p2'], allowFallbacks: false },
+      { model: OTHER_MODEL, route: 'or', mode: 'order', providers: ['p1', 'p2'], allowFallbacks: false },
+    ]
+    const fx = makeFixture({ rules })
+    fx.behavior('p1', [{ error: 'down' }])
+    fx.behavior('p2', [{ error: 'down' }])
+    await collect(fx.dispatch(userTurn('fail-1')))
+
+    let result = await fx.recovery({ route: 'or', model: MODEL, action: 'direct', durationMs: 1800000 })
+    assert.equal(result.status, 200)
+    let state = result.json
+    assert.equal(state.recovery.overrides.length, 1)
+    assert.equal(state.recovery.overrides[0].mode, 'direct')
+    assert.equal(state.recovery.overrides[0].durationMs, 1800000)
+    assert.ok(state.recovery.overrides[0].remainingMs > 1790000)
+    assert.equal(state.recovery.offers.length, 0)
+
+    const callsBefore = fx.calls.length
+    const bypass = await collect(fx.dispatch(userTurn('bypass')))
+    assert.equal(bypass.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'direct')
+    assert.equal(fx.calls.length, callsBefore, 'direct mode bypasses the provider list')
+
+    const other = await collect(fx.dispatch(userTurn('other', { model: OTHER_MODEL, sessionId: 's-other' })))
+    assert.equal(other.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'ok')
+    assert.deepEqual(fx.calls.slice(callsBefore).map((c) => c.slug), ['p1'], 'other models keep adaptive routing')
+
+    result = await fx.recovery({ route: 'or', model: MODEL, action: 'clear' })
+    assert.equal(result.status, 200)
+    assert.equal(result.json.recovery.overrides.length, 0)
+    const cleared = await collect(fx.dispatch(userTurn('back')))
+    assert.equal(cleared.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'ok')
+    assert.equal(fx.calls.at(-1).slug, 'p1')
+
+    // Make an offer again, choose a 10-minute direct override, and let it expire.
+    fx.behavior('p1', [{ error: 'down again' }])
+    fx.behavior('p2', [{ error: 'down again' }])
+    await collect(fx.dispatch(userTurn('fail-2')))
+    result = await fx.recovery({ route: 'or', model: MODEL, action: 'direct', durationMs: 600000 })
+    assert.equal(result.status, 200)
+    assert.equal(result.json.recovery.overrides[0].durationMs, 600000)
+    advance(600001)
+    state = await fx.state()
+    assert.equal(state.recovery.overrides.length, 0, 'expired direct override is removed')
+    const beforeExpiredCall = fx.calls.length
+    const routedAgain = await collect(fx.dispatch(userTurn('after-expiry')))
+    assert.equal(routedAgain.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'ok')
+    assert.equal(fx.calls.slice(beforeExpiredCall).map((c) => c.slug)[0], 'p1')
+  })
+})
+
+test('allow-fallback prefers the configured list, then uses OpenRouter with fallback and expires', async () => {
+  await withTime(async ({ advance }) => {
+    const fx = makeFixture({ adaptiveConfig: { ...defaults, paidFallback: false } })
+    fx.behavior('p1', [{ error: 'down' }])
+    fx.behavior('p2', [{ error: 'down' }])
+    await collect(fx.dispatch(userTurn('fail')))
+    let result = await fx.recovery({ route: 'or', model: MODEL, action: 'allow-fallback', durationMs: 600000 })
+    assert.equal(result.status, 200)
+    assert.equal(result.json.recovery.overrides[0].mode, 'allow-fallback')
+
+    fx.behavior('p1', [{ error: 'p1 again' }])
+    fx.behavior('p2', [{ error: 'p2 again' }])
+    fx.behavior('order:p1,p2', [{ chunks: [{ type: 'text-delta', index: 0, text: 'fallback-ok' }], provider: 'OpenRouterChosen' }])
+    const before = fx.calls.length
+    const chunks = await collect(fx.dispatch(userTurn('fallback')))
+    const calls = fx.calls.slice(before)
+    assert.equal(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'fallback-ok')
+    assert.deepEqual(calls.map((c) => c.slug), ['p1', 'p2', 'order:p1,p2'])
+    assert.deepEqual(calls[2].routing, { order: ['p1', 'p2'], allow_fallbacks: true })
+    let state = await fx.state()
+    assert.equal(state.recovery.overrides.length, 1, 'temporary mode stays active after a successful fallback')
+    assert.equal(state.telemetry.last.kind, 'temporary-fallback')
+    assert.equal(state.telemetry.last.requestedProvider, 'openrouter-fallback')
+    assert.equal(state.telemetry.last.fallback, true)
+    assert.equal(state.recovery.offers.some((entry) => entry.model === MODEL), false)
+
+    advance(600001)
+    state = await fx.state()
+    assert.equal(state.recovery.overrides.length, 0)
+    const beforeExpiredCall = fx.calls.length
+    const routedAgain = await collect(fx.dispatch(userTurn('after-expiry')))
+    assert.equal(routedAgain.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), 'ok')
+    assert.equal(fx.calls.slice(beforeExpiredCall).map((c) => c.slug)[0], 'p1')
+  })
+})
+
+test('allow-fallback starts at the first configured provider even when another provider is sticky', async () => {
+  // Breaker off isolates the sticky-memory shortcut; cooldown skipping is
+  // covered by the breaker tests and is not what this test is about.
+  const fx = makeFixture({ adaptiveConfig: { ...defaults, breaker: false, paidFallback: false } })
+  // First request succeeds on p2, making it sticky for this model.
+  fx.behavior('p1', [{ error: 'p1 down' }])
+  fx.behavior('p2', [{ chunks: [{ type: 'text-delta', index: 0, text: 'sticky-p2' }], provider: 'P2' }])
+  await collect(fx.dispatch(userTurn('sticky')))
+  let state = await fx.state()
+  assert.ok(state.stickyProviders.some((entry) => entry.model === MODEL && entry.provider === 'p2'))
+
+  fx.behavior('p1', [{ error: 'down' }])
+  fx.behavior('p2', [{ error: 'down' }])
+  await collect(fx.dispatch(userTurn('fail')))
+  const result = await fx.recovery({ route: 'or', model: MODEL, action: 'allow-fallback', durationMs: 600000 })
+  assert.equal(result.status, 200)
+
+  fx.behavior('p1', [{ error: 'p1 again' }])
+  fx.behavior('p2', [{ error: 'p2 again' }])
+  fx.behavior('order:p1,p2', [{ chunks: [{ type: 'text-delta', index: 0, text: 'fallback-ok' }], provider: 'OpenRouterChosen' }])
+  const before = fx.calls.length
+  await collect(fx.dispatch(userTurn('fallback')))
+  assert.deepEqual(fx.calls.slice(before).map((c) => c.slug), ['p1', 'p2', 'order:p1,p2'], 'temporary fallback starts from the configured top, not sticky p2')
+})
+
+test('a failed temporary OpenRouter fallback creates a fresh offer while keeping the override', async () => {
+  const fx = makeFixture({ adaptiveConfig: { ...defaults, paidFallback: false } })
+  fx.behavior('p1', [{ error: 'down' }])
+  fx.behavior('p2', [{ error: 'down' }])
+  await collect(fx.dispatch(userTurn('fail')))
+  let result = await fx.recovery({ route: 'or', model: MODEL, action: 'allow-fallback', durationMs: 600000 })
+  assert.equal(result.status, 200)
+  fx.behavior('p1', [{ error: 'p1 again' }])
+  fx.behavior('p2', [{ error: 'p2 again' }])
+  fx.behavior('order:p1,p2', [{ error: 'fallback-down' }])
+  const chunks = await collect(fx.dispatch(userTurn('fallback-fails')))
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+  assert.match(chunks.at(-1).reason.failure.message, /OpenRouter fallback failed: fallback-down/)
+  const state = await fx.state()
+  assert.equal(state.recovery.overrides.length, 1)
+  const offer = state.recovery.offers.find((entry) => entry.model === MODEL)
+  assert.ok(offer, 'recovery offer is shown again')
+  assert.match(offer.lastError, /fallback-down/)
+})
+
+test('recovery endpoint validates wishes and rule edits clear manual choices', async () => {
+  const fx = makeFixture()
+  let result = await fx.recovery({ route: 'or', model: MODEL, action: 'bogus' })
+  assert.equal(result.status, 400)
+  assert.equal(result.json.errorCode, 'errorRecoveryInvalid')
+  result = await fx.recovery({ route: 'or', model: 'missing/model', action: 'retry-first' })
+  assert.equal(result.status, 400)
+  assert.equal(result.json.errorCode, 'errorRecoveryUnknown')
+
+  fx.behavior('p1', [{ error: 'down' }])
+  fx.behavior('p2', [{ error: 'down' }])
+  await collect(fx.dispatch(userTurn('fail')))
+  result = await fx.recovery({ route: 'or', model: MODEL, action: 'direct', durationMs: 12345 })
+  assert.equal(result.status, 400)
+  assert.equal(result.json.errorCode, 'errorRecoveryDuration')
+  assert.equal((await fx.state()).recovery.offers.length, 1, 'invalid duration did not remove the offer')
+
+  result = await fx.recovery({ route: 'or', model: MODEL, action: 'direct', durationMs: 600000 })
+  assert.equal(result.status, 200)
+  assert.equal(result.json.recovery.overrides.length, 1)
+  fx.config.rules = { get: () => [{ model: MODEL, route: 'or', mode: 'order', providers: ['p1', 'p2'], allowFallbacks: true }] }
+  const state = await fx.state()
+  assert.equal(state.recovery.overrides.length, 0, 'editing rules clears temporary routing')
+  assert.equal(state.recovery.offers.length, 0)
 })
 
 test('log disabled writes nothing; log enabled writes JSONL with 10-day retention', async () => {

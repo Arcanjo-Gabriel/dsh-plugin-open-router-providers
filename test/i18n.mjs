@@ -164,13 +164,31 @@ test('Host language endpoint persists the selected language and validates it', a
   assert.match(indexSource, /errorNoEditor/)
 })
 
-test('Host structured warnings carry data for localized rendering', async () => {
+test('Host recovery warnings and endpoint carry data for localized rendering', async () => {
   const indexSource = readFileSync(join(pluginDir, 'index.js'), 'utf8')
-  assert.match(indexSource, /kind: 'auto-disabled',\s*n: Math\.ceil\(LIMITS\.safeModeMs \/ 60000\),\s*count: LIMITS\.autoDisableAfter,/)
-  assert.match(indexSource, /tried: candidates,\s*paidFallback: settings\.adaptive\.paidFallback === true,\s*lastError: lastError \|\| ''/)
-  assert.match(indexSource, /...(safeMode\.reasonCode === undefined \? \{\} : \{ reasonCode: safeMode\.reasonCode \})/)
+  assert.match(indexSource, /RECOVERY_PATH = '\/api\/openrouter-routing\/recovery'/)
+  assert.match(indexSource, /kind: 'recovery-offer',\s*route,\s*model: modelId,/)
+  assert.match(indexSource, /const attemptedList = Array\.isArray\(tried\) \? \[\.\.\.tried\] : \[\]/)
+  assert.match(indexSource, /tried: attemptedList,\s*order: orderedList,\s*attempted/)
+  assert.match(indexSource, /clearRecoveryOffer\(provider, modelId\)/)
+  assert.match(indexSource, /applyRecoveryAction\(input\)/)
+  assert.doesNotMatch(indexSource, /auto-disabled|safeMode|autoDisableAfter/, 'automatic pause was removed')
   assert.match(indexSource, /errorCode: 'errorNoEditor'/)
   assert.match(indexSource, /errorCode: 'errorInvalidModelParam'/)
+})
+
+test('client exposes the three recovery choices, durations and active override control', () => {
+  assert.match(source, /API_RECOVERY = '\/api\/openrouter-routing\/recovery'/)
+  assert.match(source, /RECOVERY_DURATIONS_MS = \[600000, 1800000, 3600000\]/)
+  assert.match(source, /function RecoveryOfferCard\(props\)/)
+  assert.match(source, /function RecoveryActiveCard\(props\)/)
+  assert.match(source, /props\.run\('retry-first', offer\)/)
+  assert.match(source, /props\.run\('direct', offer, durationMs\)/)
+  assert.match(source, /props\.run\('allow-fallback', offer, durationMs\)/)
+  assert.match(source, /props\.run\('clear', override\)/)
+  assert.match(source, /method: 'POST'/)
+  assert.match(source, /value\.recoveryDurationsMs/)
+  assert.doesNotMatch(source, /safeMode|warnAutoDisabled|panelSafeMode/, 'old automatic-pause UI was removed')
 })
 
 test('plugin dictionaries cover the whole UI, not just the sidebar panel', () => {
