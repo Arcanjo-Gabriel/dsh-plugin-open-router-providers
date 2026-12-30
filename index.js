@@ -41,6 +41,12 @@ import {
   tokensFromRawUsage,
 } from './lib/telemetry.js'
 import { createJsonlLog } from './lib/log.js'
+import {
+  HEALTH_INTERVAL_MS,
+  matchConfiguredProviders,
+  parseHealthEndpoints,
+  startHealthScheduler,
+} from './lib/health.js'
 
 export const name = 'openrouter-routing'
 export const inject = ['llm']
@@ -49,6 +55,7 @@ const STATE_PATH = '/api/openrouter-routing/state'
 const PROVIDERS_PATH = '/api/openrouter-routing/providers'
 const LANGUAGE_PATH = '/api/openrouter-routing/language'
 const RECOVERY_PATH = '/api/openrouter-routing/recovery'
+const HEALTH_PATH = '/api/openrouter-routing/health'
 const LANGUAGES = ['auto', 'en', 'fr', 'pt']
 const OPENROUTER_API = 'https://openrouter.ai/api/v1'
 const PROVIDER_CACHE_MS = 10 * 60 * 1000
@@ -164,6 +171,7 @@ export const Config = z.object({
   }),
   sidebar: z.boolean().default(true).volatile(),
   log: z.boolean().default(false),
+  healthCheck: z.boolean().default(true),
   language: z.union(['auto', 'en', 'fr', 'pt']).default('auto').volatile(),
 })
 
@@ -252,7 +260,8 @@ function readSettings(config) {
   const sidebar = readField(config?.sidebar, true) !== false
   const log = readField(config?.log, false) === true
   const language = normalizeLanguage(readField(config?.language, 'auto'))
-  return { enabled, rules: normalizeRules(raw, false), adaptive, sidebar, log, language }
+  const healthCheck = readField(config?.healthCheck, true) !== false
+  return { enabled, rules: normalizeRules(raw, false), adaptive, sidebar, log, healthCheck, language }
 }
 
 function escapeRegExp(text) {
@@ -612,6 +621,20 @@ async function fetchProvidersForModel(model) {
     left.name.localeCompare(right.name) || left.slug.localeCompare(right.slug))
 }
 
+/** Public metadata only: one GET per concrete model, no prompt or generation. */
+async function fetchHealthForModels(entries, signal) {
+  const results = new Map()
+  for (const { model, url } of entries) {
+    try {
+      const payload = await fetchOpenRouterJson(url, signal)
+      results.set(model, { endpoints: parseHealthEndpoints(payload), error: null })
+    } catch (error) {
+      results.set(model, { endpoints: null, error: messageOf(error) })
+    }
+  }
+  return results
+}
+
 /**
  * Mount the host half. A missing webServer or configEditor keeps the routing
  * itself working; only the configuration page's save/load endpoints need them.
@@ -647,6 +670,16 @@ export function apply(ctx, config) {
   const sessions = new Map()
   const MAX_CACHE_STATE = 500
   const MAX_REQUESTS_PER_SESSION = 200
+  // Provider health is public metadata, kept per configured model. It is
+  // reported only: it never feeds routing, breakers or recovery decisions.
+  const healthState = { checkedAt: null, startedAt: null, nextCheckAt: null, checking: false, error: null, models: [] }
+  const healthTimers = new Set()
+  let healthAbort
+  let healthScheduler
+  let healthGeneration = 0
+  let healthStarted = false
+  let healthLastPolicyKey = ''
+  let healthInflight = null
 
   const catalogFor = (model) => providerCache.get(model)
 
@@ -667,6 +700,106 @@ export function apply(ctx, config) {
     }).catch(() => cached).finally(() => { catalogInflight.delete(model) })
     catalogInflight.set(model, promise)
     return promise
+  }
+
+  /** Concrete configured OpenRouter models from the rules (wildcards cannot be queried). */
+  const healthTargets = () => {
+    const settings = readSettings(config)
+    const rules = settings.rules.filter((rule) =>
+      typeof rule.model === 'string' && rule.model.length > 0
+      && rule.model.includes('/') && !rule.model.includes('*') && !rule.model.includes('?'))
+    const unique = [...new Set(rules.map((rule) => rule.model))].sort()
+    return {
+      settings,
+      entries: unique.map((model) => ({
+        model,
+        url: `${OPENROUTER_API}/models/${model.split('/').map(encodeURIComponent).join('/')}/endpoints`,
+      })),
+    }
+  }
+
+  const healthSnapshot = (now = Date.now()) => {
+    const settings = readSettings(config)
+    return {
+      enabled: settings.healthCheck,
+      intervalMs: HEALTH_INTERVAL_MS,
+      checking: healthState.checking,
+      checkedAt: healthState.checkedAt,
+      nextCheckAt: healthState.nextCheckAt,
+      error: healthState.error,
+      interval: HEALTH_INTERVAL_MS,
+      models: healthState.models.map((entry) => ({
+        ...entry,
+        providers: entry.providers.map((provider) => ({
+          slug: provider.slug,
+          endpoints: provider.endpoints,
+          health: provider.endpoints.length === 0
+            ? 'not_listed'
+            : (provider.endpoints.every((endpoint) => endpoint.uptime5m === null && endpoint.uptime30m === null && endpoint.uptime1d === null)
+              ? 'insufficient_data'
+              : 'reported'),
+        })),
+      })),
+      now,
+    }
+  }
+
+  const runHealthCheck = async () => {
+    const { settings, entries } = healthTargets()
+    if (!settings.enabled || !settings.healthCheck || entries.length === 0) {
+      return healthSnapshot()
+    }
+    if (healthState.checking && healthInflight !== null) return healthInflight
+    healthState.checking = true
+    const generation = healthGeneration
+    const controller = new AbortController()
+    healthAbort = controller
+    const startedAt = Date.now()
+    healthState.checkedAt = null
+    healthState.error = null
+    healthState.nextCheckAt = startedAt + HEALTH_INTERVAL_MS
+    const timer = setTimeout(() => controller.abort(), 30000)
+    if (typeof timer.unref === 'function') timer.unref()
+    healthTimers.add(timer)
+    let inflight
+    inflight = (async () => {
+      try {
+        const results = await fetchHealthForModels(entries, controller.signal)
+        if (generation !== healthGeneration) return healthSnapshot()
+        const models = []
+        for (const { model } of entries) {
+          const result = results.get(model) ?? { endpoints: null, error: 'no result' }
+          const rule = settings.rules.find((candidate) =>
+            candidate.model === model || (candidate.model.includes('*') && modelMatches(candidate.model, model)))
+          const configured = rule?.providers ?? []
+          models.push({
+            model,
+            providers: matchConfiguredProviders(result.endpoints ?? [], configured),
+            error: result.error,
+          })
+        }
+        healthState.error = models.every((entry) => entry.error !== null) ? (models[0]?.error ?? null) : null
+        healthState.checkedAt = Date.now()
+        healthState.models = models
+      } catch (error) {
+        if (generation === healthGeneration) {
+          healthState.error = messageOf(error)
+          healthState.checkedAt = Date.now()
+        }
+      } finally {
+        clearTimeout(timer)
+        healthTimers.delete(timer)
+        if (healthAbort === controller) healthAbort = undefined
+        if (generation === healthGeneration) {
+          healthState.checking = false
+          healthState.nextCheckAt = Date.now() + HEALTH_INTERVAL_MS
+          if (healthInflight === inflight) healthInflight = null
+        }
+      }
+      return healthSnapshot()
+    })()
+    healthInflight = inflight
+    return inflight
   }
 
   const sessionKey = (sessionId) => (typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : '__anonymous__')
@@ -1634,6 +1767,7 @@ export function apply(ctx, config) {
   const describe = (sessionId) => {
     const settings = readSettings(config)
     syncPolicy(settings)
+    syncHealthScheduler()
     let defaultSelection = null
     try {
       defaultSelection = ctx.get('agentDefaultModel')?.currentSelection() ?? null
@@ -1677,6 +1811,7 @@ export function apply(ctx, config) {
       recoveryPending: recoveryOffers.size > 0,
       recoveryDurationsMs: LIMITS.recoveryDurationsMs,
       defaultRecoveryMs: LIMITS.defaultRecoveryMs,
+      health: healthSnapshot(),
       telemetry: latestSession !== undefined
         ? {
           sessionId: latestSession.id,
@@ -1735,6 +1870,7 @@ export function apply(ctx, config) {
           }
           await editor.edit(entry, (current) => ({ ...current, enabled, rules }))
           updateRoutes()
+          syncHealthScheduler()
           sendJson(res, 200, describe(parseSessionParam(req)))
         } catch (error) {
           sendJson(res, 400, {
@@ -1745,6 +1881,27 @@ export function apply(ctx, config) {
         }
       },
     }), 'openrouter-routing: state endpoint')
+
+    webCtx.effect(() => webServer.register({
+      kind: 'exact',
+      path: HEALTH_PATH,
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          res.writeHead(405, { allow: 'GET' })
+          res.end()
+          return
+        }
+        const settings = readSettings(config)
+        if (!settings.enabled || !settings.healthCheck) {
+          sendJson(res, 200, healthSnapshot())
+          return
+        }
+        // A manual "Check now" during an automatic check must wait for the
+        // same in-flight check instead of returning a partial snapshot.
+        const state = await runHealthCheck()
+        sendJson(res, 200, state)
+      },
+    }), 'openrouter-routing: public health endpoint')
 
     webCtx.effect(() => webServer.register({
       kind: 'exact',
@@ -1861,4 +2018,71 @@ export function apply(ctx, config) {
   // Register routes for rules already present at plugin start, before the
   // first request arrives.
   updateRoutes()
+
+  /** (Re)start the public health check for the currently configured models. */
+  const healthPolicyKey = () => {
+    const settings = readSettings(config)
+    const targets = healthTargets().entries.map((entry) => entry.model)
+    return JSON.stringify({
+      enabled: settings.enabled,
+      healthCheck: settings.healthCheck,
+      models: targets,
+      providers: settings.rules
+        .filter((rule) => targets.includes(rule.model))
+        .map((rule) => ({ model: rule.model, providers: rule.providers })),
+    })
+  }
+  const stopHealthScheduler = () => {
+    healthGeneration += 1
+    if (healthScheduler !== undefined) healthScheduler.stop()
+    healthScheduler = undefined
+    healthInflight = null
+    healthAbort?.abort()
+    healthAbort = undefined
+    for (const timer of healthTimers) clearTimeout(timer)
+    healthTimers.clear()
+    healthState.checking = false
+  }
+  const syncHealthScheduler = () => {
+    const key = healthPolicyKey()
+    const settings = readSettings(config)
+    if (key === healthLastPolicyKey && healthStarted) return
+    healthLastPolicyKey = key
+    stopHealthScheduler()
+    healthStarted = true
+    healthState.models = []
+    healthState.checkedAt = null
+    healthState.error = null
+    if (!settings.enabled || !settings.healthCheck) {
+      healthState.nextCheckAt = null
+      return
+    }
+    const { entries } = healthTargets()
+    if (entries.length === 0) {
+      healthState.nextCheckAt = null
+      return
+    }
+    healthState.nextCheckAt = Date.now() + HEALTH_INTERVAL_MS
+    healthScheduler = startHealthScheduler({ run: runHealthCheck })
+  }
+  ctx.on('llm/adapters-updated', () => {
+    syncHealthScheduler()
+  })
+  ctx.on('config/update', () => {
+    syncHealthScheduler()
+  })
+  // A plugin reload/recompose must not leave the previous 15-minute timer
+  // (or an in-flight public metadata check) behind. `ctx.effect` is disposed
+  // by the Host when this plugin instance unloads.
+  ctx.effect(() => () => { stopHealthScheduler() }, 'openrouter-routing: public health scheduler')
+  syncHealthScheduler()
+
+  return {
+    /** Exposed for deterministic tests: run a check now and return the snapshot. */
+    checkHealth: async () => {
+      await runHealthCheck()
+      return healthSnapshot()
+    },
+    stopHealth: stopHealthScheduler,
+  }
 }

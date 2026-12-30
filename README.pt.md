@@ -23,6 +23,7 @@ A interface do plugin está disponível em **inglês**, **francês** e **portugu
 - **Provedor fixo (sticky)** (`adaptive.sticky`, ligado por omissão): quando um provedor serve um pedido saudável passa a ser o primeiro candidato para essa rota/modelo (`stickyMs: 30 min`). Os pedidos seguintes já não voltam ao topo da lista para repetir provedores que falham. Se o provedor memorizado deixar de funcionar, retoma a ordem configurada a partir dele. Editar as regras ou a política adaptativa limpa esta memória.
 - **Circuit breaker** por rota/modelo/endpoint: cooldown limitado após o pedido exceder o orçamento de primeiro token (2,5 s de base + 40 ms por cada 1k tokens estimados de prompt; ~200k tokens permite ~10,5 s), taxa de saída anormalmente baixa, falhas repetidas de formato/tool calls, erros HTTP 400/413/422 (`request`), 429 (`rate-limit`) ou 5xx (`server`). Os cooldowns **crescem exponencialmente** com falhas repetidas (`cooldownMs: 180000` de base, `rateLimitCooldownMs: 180000`, `requestCooldownMs: 900000`, ×2 por sequência, teto `maxCooldownMs: 6 h`) e reiniciam com um sucesso ou edição da configuração.
 - **Recuperação manual em vez de mudança automática**: quando todos os provedores configurados falham ou estão em pausa, o plugin mantém a regra e mostra no compositor e no painel uma oferta acionável, limitada a essa rota/modelo. As três escolhas são **Tentar novamente desde o primeiro provedor** (limpa o provedor memorizado e os cooldowns desse modelo e recomeça no topo da lista), **Usar o OpenRouter diretamente** durante 10/30/60 min, ou **Manter a minha ordem, permitir fallback** durante 10/30/60 min (`order` + `allow_fallbacks: true`). Um aviso persistente mostra o modo ativo e os minutos restantes, com **Voltar aos meus provedores**. Os modos direto e fallback podem usar provedores fora da lista, com custo/quantização diferentes; nunca alteram a regra guardada.
+- **Verificação automática e gratuita do estado dos provedores**: a cada 15 minutos (e no arranque, e quando os modelos configurados mudam) o plugin lê o catálogo **público** de endpoints do OpenRouter para cada modelo concreto configurado — um GET de metadados por modelo. Não envia prompts, não cria geração e não gasta tokens. O estado e o uptime (5 min / 30 min / 24 h) dos provedores configurados na regra aparecem no painel lateral, com a hora da última/próxima consulta e um botão **Verificar agora**. Uptime nulo aparece como `—` («dados insuficientes»), não como 100%. A verificação é só de metadados: nunca altera roteamento, breakers, ofertas de recuperação nem as regras guardadas. Opção `healthCheck: true|false` (por omissão `true`).
 - **Painel na sidebar direita** (botão no rodapé da sidebar esquerda → **OpenRouter**): provedor efetivo, flag de fallback, tokens gastos, cache hit/rácio, TTFT, tok/s e custo do turno/sessão, com valores da API e estimativas locais **separados e rotulados**.
 - **Aviso de contenção de escrita**: antes de reenviar contexto grande (≥64k tokens estimados) para um candidato sem cache quente conhecida, avisa no painel/compositor para compactar, limpar ou usar rota leve em turnos curtos.
 - **Log JSONL temporário opt-in** (`log: true`): uma linha por tentativa com modelo, provedor pedido/efetivo, motivo de fallback, tokens, cache, latência, custo e generation ID; ficheiros diários em `$DSH_HOME/logs/openrouter-routing/` removidos ao fim de 10 dias. Desligado por omissão.
@@ -47,6 +48,7 @@ Configuração no perfil (todos os campos têm defaults sensatos):
       sticky: true        # manter primeiro o último provedor que funcionou (TTL 30 min)
     sidebar: true         # painel e botão na sidebar
     log: false            # JSONL opt-in, retenção 10 dias
+    healthCheck: true     # metadados públicos gratuitos a cada 15 min
     language: auto        # interface do plugin: auto (seguir DSH), en, fr ou pt
 ```
 
@@ -57,8 +59,9 @@ Configuração no perfil (todos os campos têm defaults sensatos):
 - **Breaker**: `ttftMs: 2500` base (mais o suplemento por contexto acima), `minTokPerSec: 15` (saída ≥32 tokens), `cooldownMs: 180000`, `rateLimitCooldownMs: 180000`, `requestCooldownMs: 900000`, `cooldownBackoffFactor: 2`, `maxCooldownMs: 21600000` (6 h), 2 falhas consecutivas de erro/formato (pedidos `request`/`rate-limit`/`server` arrefecem de imediato). `stickyMs: 1800000` (30 min); `writeGuardDedupeMs: 300000` (um aviso write-guard por sessão/slug a cada 5 min). Valores em `lib/adaptive.js`; desliga-se com `adaptive.breaker: false` (o sticky continua a funcionar: é independente do breaker).
 - **Escolhas de recuperação**: uma regra esgotada regista uma oferta em memória por rota/modelo em `/state` (`recovery.offers`); os modos temporários aparecem em `recovery.overrides`. `POST /api/openrouter-routing/recovery` com `{route, model, action}` aceita `retry-first`, `direct`, `allow-fallback` (mais `durationMs`: 600000, 1800000 ou 3600000) e `clear`. `retry-first` limpa apenas a memória sticky e as entradas do breaker desse modelo; `clear` termina um modo temporário. Editar as regras/configuração adaptativa ou desligar o roteamento limpa ofertas/overrides, breakers e memória sticky. As ofertas e os overrides ficam apenas em memória e não são restaurados depois de reiniciar o plugin ou o DSH. `paidFallback: true` continua a ser um opt-in explícito para um fallback final automático; com o default `false`, o utilizador escolhe no cartão de recuperação.
 - **Semântica da recuperação**: `tried` lista os provedores realmente tentados no último pedido; `order` é a lista ordenada de candidatos (incluindo provedores saltados por estarem em pausa no breaker). O cartão de oferta mostra o modelo e a rota e os minutos restantes; o botão da barra lateral leva o marcador `recoveryPending` enquanto houver uma oferta sem resposta. `allow-fallback` começa no topo configurado da lista mesmo que outro provedor esteja sticky e só depois pode usar o fallback do OpenRouter. Em modo `direct` o plugin não interceta os pedidos, por isso o painel de telemetria pode mostrar valores anteriores até o override expirar.
+- **Saúde pública**: `HEALTH_INTERVAL_MS = 900000` (15 min) em `lib/health.js`. O agendador corre logo no arranque e depois no intervalo; o temporizador é `unref` e é limpo ao desligar o plugin. Só são consultados modelos concretos das regras (com `/`, sem `*`); regras com wildcard não são consultadas. Um slug inteiro (`fireworks`) corresponde aos endpoints desse provedor (`fireworks/*`); um slug exato (`fireworks/spot/flex`) corresponde apenas a ele. `/state` inclui `health`; `GET /api/openrouter-routing/health` corre ou devolve a verificação atual. **São metadados públicos, não uma sonda de disponibilidade:** o uptime exclui pedidos limitados (429) e é nulo sem tráfego suficiente, por isso 100% de uptime não garante que o próximo pedido não receba 429.
 - **`grace: false`**: não corta por TTFT antes do 1.º token (espera pelo candidato); falhas e cooldown continuam a seguir a ordem da lista.
-- **Testes**: `node --test test\smoke.mjs test\adaptive.mjs test\i18n.mjs test\i18n.functional.mjs test\recovery-ui.mjs` (falso `llm`/fetch, sem rede nem escrita no perfil). A suite de recuperação cobre o reset «desde o primeiro» por modelo, modo direto, ordem com fallback do OpenRouter, expiração, validação/reinício e os botões do compositor com 10/30/60 minutos.
+- **Testes**: `node --test test\smoke.mjs test\adaptive.mjs test\i18n.mjs test\i18n.functional.mjs test\recovery-ui.mjs test\health.mjs test\health-ui.mjs` (falso `llm`/fetch, sem rede nem escrita no perfil). A suite de recuperação cobre o reset «desde o primeiro» por modelo, modo direto, ordem com fallback do OpenRouter, expiração, validação/reinício e os botões do compositor com 10/30/60 minutos. As suites de saúde cobrem o parsing do catálogo público, correspondência de provedores, o agendador de 15 minutos, nenhum pedido de geração, `/state`/`/health`, desligar a opção, erros de metadados, descarte de resultados antigos e o cartão de saúde no painel lateral.
 
 ### Limitações honestas
 
@@ -164,22 +167,31 @@ Para desativar sem remover: **Plug-ins → OpenRouter routing → Desativar comp
 ## Testes
 
 ```powershell
-node --test test\smoke.mjs test\adaptive.mjs test\i18n.mjs test\i18n.functional.mjs
+node --test test\smoke.mjs test\adaptive.mjs test\i18n.mjs test\i18n.functional.mjs test\recovery-ui.mjs test\health.mjs test\health-ui.mjs
 ```
 
-Os testes usam um `llm` falso e não fazem chamadas de rede nem alteram o perfil.
-`test/adaptive.mjs` cobre ordem configurada, fallback pré-conteúdo, breaker,
-`paidFallback`, telemetria API vs estimativa, write guard, rotação/limpeza do
-log JSONL e parser defensivo. `test/i18n.mjs` e `test/i18n.functional.mjs`
-verificam que os dicionários em inglês, francês e português de Portugal têm
-exatamente as mesmas chaves e marcadores, que o endpoint de idioma valida e
-guarda a escolha, e que o cliente regista os três dicionários e todas as
-superfícies da interface.
+Os testes usam `llm`/`fetch` falsos e não fazem chamadas de rede nem alteram o
+perfil. `test/smoke.mjs` verifica o roteamento, os adapters internos e a
+observação do provedor. `test/adaptive.mjs` cobre ordem configurada, fallback
+pré-conteúdo, breaker, `paidFallback`, telemetria API vs estimativa, write
+guard, rotação/limpeza do log JSONL, parser defensivo, recuperação manual
+(tentar de novo desde o primeiro por modelo, modo direto, fallback ordenado,
+expiração, validação) e `tried` vs `order`. `test/recovery-ui.mjs` exercita os
+três botões de recuperação e os payloads de 10/30/60 min. `test/health.mjs`
+cobre o parsing do catálogo público, correspondência de provedores, o
+agendador de 15 min, verificações manuais, estados desligado/erro e limpeza no
+unload. `test/health-ui.mjs` exercita o cartão de saúde no painel e o botão
+«Verificar agora». `test/i18n.mjs` e `test/i18n.functional.mjs` verificam que
+os dicionários em inglês, francês e português de Portugal têm exatamente as
+mesmas chaves e marcadores, que o endpoint de idioma valida e guarda a
+escolha, e que o cliente regista os três dicionários e todas as superfícies da
+interface.
 
 ## Segurança e privacidade
 
 - A chave da API nunca é copiada para a configuração do plugin; é resolvida pelo adapter pi-ai a partir da referência original.
 - A configuração do plugin guarda apenas rota/modelo/modo/provedores, `adaptive`,
-  `sidebar`, `log` e o `language` da interface.
-- A única chamada de rede do próprio plugin é a consulta à API pública do OpenRouter (`/api/v1/models/{modelo}/endpoints` e `/api/v1/providers`) para listar provedores. Os metadados de encaminhamento chegam na resposta dos pedidos que o DSH já faz.
+  `sidebar`, `log`, `healthCheck` e o `language` da interface.
+- As chamadas de rede do plugin são GET de leitura à API pública do OpenRouter: listar os provedores de um modelo quando a página de configuração ou as sugestões de provedor são abertas, e ler o catálogo público de endpoints (estado/uptime/preço) dos modelos concretos configurados a cada 15 minutos para o cartão de saúde. A verificação de saúde não envia prompts nem gerações. Os metadados de encaminhamento chegam na resposta dos pedidos que o DSH já faz. A autenticação e a chave da API ficam no DSH/pi-ai; a configuração do plugin nunca guarda a chave.
+- Ofertas/overrides de recuperação, pausas do breaker e saúde dos provedores vivem só em memória e não são escritos no perfil; `healthCheck: false` desliga a verificação pública periódica. A rota de saúde exige a mesma sessão DSH autenticada que as outras rotas do plugin.
 - A interface usa apenas tokens de tema do DSH e não carrega pacotes de UI do Harness.

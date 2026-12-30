@@ -18,6 +18,7 @@ The plugin interface is available in **English**, **French** and **European Port
 - **Circuit breaker** per route/model/endpoint: bounded cooldown after a request exceeds its first-token budget (2.5 s base plus 40 ms per 1k estimated prompt tokens, so ~200k tokens allows ~10.5 s), abnormally low output speed, repeated format/tool-call failures, HTTP 400/413/422 (`request`), 429 (`rate-limit`) or 5xx (`server`) errors. Cooldowns **grow exponentially** with repeated failures (`cooldownMs: 180000` base, `rateLimitCooldownMs: 180000`, `requestCooldownMs: 900000`, ×2 per streak, capped at `maxCooldownMs: 6 h`) and reset on any success or config edit.
 - **Manual recovery instead of an automatic switch**: when all configured providers fail or are cooling down, the plugin keeps the configured rule and shows an actionable offer in the composer and sidebar, scoped to that route/model. The three choices are **Try again from the first provider** (clears sticky memory and that model's cooldowns, then restarts at the top of the list), **Use OpenRouter directly** for 10/30/60 min, or **Keep my order, allow fallback** for 10/30/60 min (`order` plus `allow_fallbacks: true`). A persistent notice shows the active mode and minutes left, with **Back to my providers**. Direct and fallback modes may use providers outside your list, with different cost/quantization; they never edit your saved rule.
 - **Right-sidebar panel** (footer button in the left sidebar → **OpenRouter**): effective provider, fallback flag, tokens spent, cache hit/ratio, TTFT, tok/s and turn/session cost, with API values and local estimates kept **separate and labelled**.
+- **Automatic free provider-health check**: every 15 minutes (and at startup, and whenever the configured models change) the plugin reads OpenRouter's **public** endpoint catalog for each concrete configured model — one metadata GET per model. It sends no prompt, creates no generation and spends no tokens. Status and uptime (5 min / 30 min / 24 h) for the providers configured in the rule appear in the right-sidebar panel, with the last and next check times and a **Check now** button. Null uptime is shown as `—` ("insufficient data"), not as 100%. The check is metadata only: it never changes routing, breakers, recovery offers or the saved rules. Optional `healthCheck: true|false` (default `true`).
 - **Write containment warning**: before resending a large context (≥64k estimated tokens) to a candidate with no known warm cache, warns in the panel/composer to compact, clear or use a lighter route for short turns.
 - **Temporary opt-in JSONL log** (`log: true`): one line per attempt with model, requested/effective provider, fallback reason, tokens, cache, latency, cost and generation ID; daily files in `$DSH_HOME/logs/openrouter-routing/`, removed after 10 days. Off by default.
 
@@ -41,6 +42,7 @@ Profile configuration (every field has a sensible default):
       sticky: true        # keep the last provider that worked first (30 min TTL)
     sidebar: true         # panel and sidebar button
     log: false            # opt-in JSONL, 10-day retention
+    healthCheck: true     # free public metadata check every 15 min
     language: auto        # plugin interface: auto (follow DSH), en, fr or pt
 ```
 
@@ -51,8 +53,9 @@ Profile configuration (every field has a sensible default):
 - **Breaker**: `ttftMs: 2500` base (plus the context allowance above), `minTokPerSec: 15` (output ≥32 tokens), `cooldownMs: 180000`, `rateLimitCooldownMs: 180000`, `requestCooldownMs: 900000`, `cooldownBackoffFactor: 2`, `maxCooldownMs: 21600000` (6 h), 2 consecutive error/format failures (request/rate-limit/server cool down immediately). `stickyMs: 1800000` (30 min); `writeGuardDedupeMs: 300000` (one write-guard warning per session/slug every 5 min). Values in `lib/adaptive.js`; turn off with `adaptive.breaker: false` (sticky keeps working: it is independent of the breaker).
 - **Recovery choices**: an exhausted rule records an in-memory offer per route/model in `/state` (`recovery.offers`); timed modes appear in `recovery.overrides`. `POST /api/openrouter-routing/recovery` with `{route, model, action}` accepts `retry-first`, `direct`, `allow-fallback` (plus `durationMs`: 600000, 1800000 or 3600000) and `clear`. `retry-first` clears only that model's sticky memory and breaker entries; `clear` ends a timed mode. Editing the rules/adaptive config or disabling routing clears offers/overrides, breakers and sticky memory. Offers and overrides are in memory only and are not restored after a plugin or DSH restart. `paidFallback: true` remains an explicit opt-in for an automatic final fallback; with the default `false`, the user chooses from the recovery card.
 - **Recovery semantics**: `tried` lists providers actually attempted in the last request, while `order` is the ordered candidate list (including providers skipped because their breaker was cooling). The offer card names both the model and the route and shows minutes remaining; the sidebar button carries a `recoveryPending` marker while an offer is unanswered. `allow-fallback` starts at the configured top of the list even if another provider is sticky, then may use OpenRouter fallback. In `direct` mode the plugin does not intercept requests, so the telemetry panel can show older values until the override expires.
+- **Health**: `HEALTH_INTERVAL_MS = 900000` (15 min) in `lib/health.js`. The scheduler runs immediately and then on the interval; the timer is `unref`'d and cleared on disable/plugin disposal. Only concrete rule models (with a `/`, no `*`) are queried; wildcard rules are not. A whole-provider slug (`fireworks`) matches that provider's endpoints (`fireworks/*`); an exact slug (`fireworks/spot/flex`) matches just it. `/state` includes `health`; `GET /api/openrouter-routing/health` runs or returns the current check. **These are public metadata, not a liveness probe:** uptime excludes rate-limited requests and is null without enough traffic, so a 100% uptime does not guarantee that the next request will not get a 429.
 - **`grace: false`**: no TTFT cut-off before the first token (wait for the candidate); failures and cooldown still follow the configured list.
-- **Tests**: `node --test test\smoke.mjs test\adaptive.mjs test\i18n.mjs test\i18n.functional.mjs test\recovery-ui.mjs` (fake `llm`/fetch, no network or profile writes). The recovery suite covers per-model retry-from-first, direct mode, ordered fallback with OpenRouter fallback, expiry, reset/validation and the composer's buttons and 10/30/60-minute payloads.
+- **Tests**: `node --test test\smoke.mjs test\adaptive.mjs test\i18n.mjs test\i18n.functional.mjs test\recovery-ui.mjs test\health.mjs test\health-ui.mjs` (fake `llm`/fetch, no network or profile writes). The recovery suite covers per-model retry-from-first, direct mode, ordered fallback with OpenRouter fallback, expiry, reset/validation and the composer's buttons and 10/30/60-minute payloads. The health suites cover public catalog parsing, provider matching, the 15-minute scheduler, no generation calls, `/state`/`/health`, config off, metadata errors, stale-result discarding and the sidebar health card.
 
 ### Honest limitations
 
@@ -117,20 +120,28 @@ Disable it from its plugin page, or uninstall it from the `…` menu.
 ## Tests
 
 ```powershell
-node --test test\smoke.mjs test\adaptive.mjs test\i18n.mjs test\i18n.functional.mjs
+node --test test\smoke.mjs test\adaptive.mjs test\i18n.mjs test\i18n.functional.mjs test\recovery-ui.mjs test\health.mjs test\health-ui.mjs
 ```
 
-The tests use a fake `llm` service and make no network calls or profile writes.
-`test/adaptive.mjs` covers configured order, pre-content fallback, breaker,
-`paidFallback`, API-vs-estimate telemetry, write guard, JSONL rotation/cleanup
-and the defensive parser. `test/i18n.mjs` and `test/i18n.functional.mjs` check
-that English, French and European Portuguese dictionaries have identical keys
-and placeholders, that the language endpoint validates and persists the
-selection, and that the client registers the three dictionaries and all UI
-surfaces.
+The tests use fake `llm`/`fetch` services and make no network calls or profile
+writes. `test/smoke.mjs` checks routing, hidden adapters and provider
+observation. `test/adaptive.mjs` covers configured order, pre-content fallback,
+breaker, `paidFallback`, API-vs-estimate telemetry, write guard, JSONL
+rotation/cleanup, the defensive parser, manual recovery (per-model retry from
+the first provider, direct mode, ordered fallback, expiry, validation) and
+`tried` vs `order`. `test/recovery-ui.mjs` exercises the three recovery buttons
+and 10/30/60-minute payloads. `test/health.mjs` covers public catalog parsing,
+provider matching, the 15-minute scheduler, manual checks, disabled/error
+states and plugin unload cleanup. `test/health-ui.mjs` exercises the sidebar
+health card and its “Check now” button. `test/i18n.mjs` and
+`test/i18n.functional.mjs` check that English, French and European Portuguese
+dictionaries have identical keys and placeholders, that the language endpoint
+validates and persists the selection, and that the client registers the three
+dictionaries and all UI surfaces.
 
 ## Security
 
 - The API key is never copied into plugin configuration; pi-ai resolves it from the original credential reference.
-- The plugin stores only route/model/mode/providers plus `adaptive`, `sidebar`, `log` and the interface `language`.
-- The plugin's only network calls query the public OpenRouter API to list providers for a model. Routing metadata arrives in the responses of requests DSH already makes.
+- The plugin stores only route/model/mode/providers plus `adaptive`, `sidebar`, `log`, `healthCheck` and the interface `language`.
+- The plugin's network calls are read-only GETs to the public OpenRouter API: listing the providers for a model when the configuration page or the provider suggestions are opened, and reading the public endpoint catalog (status/uptime/pricing) for the configured concrete models every 15 minutes for the health card. No prompt or generation is sent by the health check. Routing metadata arrives in the responses of requests DSH already makes. Authentication and API keys stay in DSH/pi-ai; the plugin configuration never stores a key.
+- Recovery offers/overrides, breaker cooldowns and provider health live only in memory and are not written to profile files; `healthCheck: false` disables the periodic public check. The health route requires the same authenticated DSH session as the other plugin routes.

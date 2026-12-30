@@ -14,6 +14,7 @@ window.__ModuleLoader__.load({
     const API_STATE = '/api/openrouter-routing/state'
     const API_PROVIDERS = '/api/openrouter-routing/providers'
     const API_RECOVERY = '/api/openrouter-routing/recovery'
+    const API_HEALTH = '/api/openrouter-routing/health'
     const RECOVERY_DURATIONS_MS = [600000, 1800000, 3600000]
     const DEFAULT_RECOVERY_MS = 600000
     const NS = 'openrouter-routing'
@@ -250,6 +251,26 @@ window.__ModuleLoader__.load({
       errorRecoveryUnknown: "This recovery choice is no longer available.",
       errorRecoveryDuration: "Invalid recovery duration.",
       fallbackReasonTemporary: "temporary fallback",
+      healthTitle: "Provider health (public catalog)",
+      healthHint: "Free check: reads OpenRouter's public metadata every 15 minutes. It sends no prompt and uses no tokens. Uptime does not guarantee that the next request will not be rate-limited (429).",
+      healthNoData: "No health check yet for the configured models.",
+      healthChecking: "Checking…",
+      healthCheckNow: "Check now",
+      healthUpdated: "Updated at {time}",
+      healthNext: "Next automatic check at {time}",
+      healthOperational: "Operational",
+      healthUnavailable: "Unavailable",
+      healthStatusLabel: "Status",
+      healthStatusUnknown: "status {status}",
+      healthNotListed: "Not listed for this model",
+      healthInsufficient: "Insufficient data",
+      healthError: "Health check failed: {message}",
+      healthModelError: "Could not load health for {model}: {message}",
+      health5m: "5 min",
+      health30m: "30 min",
+      health1d: "24 h",
+      healthQuant: "Quantization",
+      healthNoProviders: "No configured providers in the rule.",
       errorAllProvidersFailed: 'all configured providers failed',
       },
       fr: {
@@ -465,6 +486,26 @@ window.__ModuleLoader__.load({
       errorRecoveryUnknown: "Ce choix de récupération n’est plus disponible.",
       errorRecoveryDuration: "Durée de récupération invalide.",
       fallbackReasonTemporary: "fallback temporaire",
+      healthTitle: "Santé des fournisseurs (catalogue public)",
+      healthHint: "Vérification gratuite : lit les métadonnées publiques d’OpenRouter toutes les 15 minutes. N’envoie aucune invite et ne consomme aucun jeton. La disponibilité ne garantit pas que la prochaine requête ne sera pas limitée (429).",
+      healthNoData: "Aucune vérification de santé pour les modèles configurés pour le moment.",
+      healthChecking: "Vérification…",
+      healthCheckNow: "Vérifier maintenant",
+      healthUpdated: "Mis à jour à {time}",
+      healthNext: "Prochaine vérification automatique à {time}",
+      healthOperational: "Opérationnel",
+      healthUnavailable: "Indisponible",
+      healthStatusLabel: "Statut",
+      healthStatusUnknown: "statut {status}",
+      healthNotListed: "Non répertorié pour ce modèle",
+      healthInsufficient: "Données insuffisantes",
+      healthError: "Échec de la vérification : {message}",
+      healthModelError: "Impossible de charger la santé pour {model} : {message}",
+      health5m: "5 min",
+      health30m: "30 min",
+      health1d: "24 h",
+      healthQuant: "Quantification",
+      healthNoProviders: "Aucun fournisseur configuré dans la règle.",
       errorAllProvidersFailed: 'tous les fournisseurs configurés ont échoué',
       },
       pt: {
@@ -680,6 +721,26 @@ window.__ModuleLoader__.load({
       errorRecoveryUnknown: "Esta escolha de recuperação já não está disponível.",
       errorRecoveryDuration: "Duração de recuperação inválida.",
       fallbackReasonTemporary: "fallback temporário",
+      healthTitle: "Estado dos provedores (catálogo público)",
+      healthHint: "Verificação gratuita: lê os metadados públicos do OpenRouter a cada 15 minutos. Não envia prompts nem gasta tokens. O uptime não garante que o próximo pedido não seja limitado (429).",
+      healthNoData: "Ainda sem verificação de estado para os modelos configurados.",
+      healthChecking: "A verificar…",
+      healthCheckNow: "Verificar agora",
+      healthUpdated: "Atualizado às {time}",
+      healthNext: "Próxima verificação automática às {time}",
+      healthOperational: "Operacional",
+      healthUnavailable: "Indisponível",
+      healthStatusLabel: "Estado",
+      healthStatusUnknown: "estado {status}",
+      healthNotListed: "Não listado para este modelo",
+      healthInsufficient: "Dados insuficientes",
+      healthError: "A verificação falhou: {message}",
+      healthModelError: "Não foi possível carregar o estado de {model}: {message}",
+      health5m: "5 min",
+      health30m: "30 min",
+      health1d: "24 h",
+      healthQuant: "Quantização",
+      healthNoProviders: "Sem provedores configurados na regra.",
       errorAllProvidersFailed: 'todos os provedores configurados falharam',
       },
     }
@@ -919,6 +980,16 @@ window.__ModuleLoader__.load({
       '.orrt-panelWarnHead{display:flex;align-items:center;gap:6px;justify-content:space-between}',
       '.orrt-panelDismiss{appearance:none;border:0;background:none;color:var(--dsw-alias-brand-primary,#4f6ef7);font:inherit;font-size:11px;cursor:pointer;padding:0}',
       '.orrt-panelSection{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary,#6b7280);margin:0}',
+      '.orrt-healthRow{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;padding:4px 0;border-top:1px solid var(--dsw-alias-border-l2,#e5e7eb);min-width:0}',
+      '.orrt-healthRow:first-of-type{border-top:0}',
+      '.orrt-healthSlug{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;font-weight:600;overflow-wrap:anywhere}',
+      '.orrt-healthMeta{font-size:11px;color:var(--dsw-alias-label-tertiary,#8b93a1);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}',
+      '.orrt-healthOk{color:var(--dsw-alias-state-success-primary,#16a34a)}',
+      '.orrt-healthWarn{color:var(--dsw-alias-state-warn-primary,#b45309)}',
+      '.orrt-healthErr{color:var(--dsw-alias-state-error-primary,#dc2626)}',
+      '.orrt-healthBtn{appearance:none;border:1px solid var(--dsw-alias-border-l1,#d0d5dd);border-radius:6px;background:none;color:var(--dsw-alias-label-primary,#1f2328);font:inherit;font-size:11px;line-height:1.4;padding:3px 8px;cursor:pointer}',
+      '.orrt-healthBtn:disabled{opacity:.45;cursor:default}',
+      '.orrt-healthBtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4f6ef7);outline-offset:1px}',
       '.orrt-noticeWrap{display:flex;flex-direction:column;gap:6px;padding:0 12px 8px;min-width:0}',
       '.orrt-notice{border:1px solid var(--dsw-alias-state-warn-primary,#b45309);border-radius:8px;padding:7px 10px;display:flex;gap:8px;align-items:flex-start;justify-content:space-between;background:var(--dsw-alias-bg-layer-2,#f7f8fa);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary,#1f2328);min-width:0}',
       '.orrt-noticeText{min-width:0;overflow-wrap:anywhere}',
@@ -1726,6 +1797,96 @@ window.__ModuleLoader__.load({
       return { busy, error, run }
     }
 
+    function useHealthCheck(t, refresh) {
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const check = useCallback(async () => {
+        if (busy) return
+        setBusy(true)
+        setError('')
+        try {
+          await requestJson(API_HEALTH)
+          if (typeof refresh === 'function') void refresh()
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          const code = err instanceof Error && typeof err.code === 'string' ? err.code : ''
+          setError(t('healthError', { message: translateDiagnostic(t, code, message) }))
+        } finally {
+          setBusy(false)
+        }
+      }, [busy, refresh, t])
+      return { busy, error, check }
+    }
+
+    function healthTime(value) {
+      const date = new Date(value)
+      if (!Number.isFinite(date.getTime())) return '—'
+      return date.toLocaleTimeString(effectiveLocale() === 'pt' ? 'pt-PT' : effectiveLocale())
+    }
+
+    function healthStateText(t, health, endpoint) {
+      if (health === 'not_listed') return t('healthNotListed')
+      if (health === 'insufficient_data') return t('healthInsufficient')
+      if (endpoint === null || typeof endpoint.status !== 'number') return t('healthStatusUnknown', { status: '—' })
+      if (endpoint.status === 0) return t('healthOperational')
+      return `${t('healthUnavailable')} (${t('healthStatusUnknown', { status: endpoint.status })})`
+    }
+
+    function HealthEndpoints(t, provider) {
+      return h('div', { key: provider.slug, className: 'orrt-healthRow' },
+        h('code', { className: 'orrt-healthSlug' }, String(provider.slug)),
+        provider.endpoints.length === 0
+          ? h('span', { className: 'orrt-healthMeta orrt-healthWarn' }, t('healthNotListed'))
+          : provider.endpoints.map((endpoint) => h('div', { key: endpoint.slug, className: 'orrt-healthRow' },
+            h('code', { className: 'orrt-healthSlug' }, String(endpoint.slug)),
+            h('span', {
+              className: `orrt-healthMeta ${endpoint.status === 0 ? 'orrt-healthOk' : 'orrt-healthErr'}`,
+            }, healthStateText(t, provider.health, endpoint)),
+            h('span', { className: 'orrt-healthMeta' },
+              `${t('health5m')} ${endpoint.uptime5m === null ? '—' : `${Number(endpoint.uptime5m).toFixed(1)}%`}`),
+            h('span', { className: 'orrt-healthMeta' },
+              `${t('health30m')} ${endpoint.uptime30m === null ? '—' : `${Number(endpoint.uptime30m).toFixed(1)}%`}`),
+            h('span', { className: 'orrt-healthMeta' },
+              `${t('health1d')} ${endpoint.uptime1d === null ? '—' : `${Number(endpoint.uptime1d).toFixed(1)}%`}`),
+            endpoint.quantization
+              ? h('span', { className: 'orrt-healthMeta' }, `${t('healthQuant')}: ${endpoint.quantization}`)
+              : null)))
+    }
+
+    function HealthCard(props) {
+      const t = props.t
+      const health = props.health ?? null
+      if (health === null || health.enabled === false) return null
+      const models = Array.isArray(health.models) ? health.models : []
+      const busy = props.busy || health.checking === true
+      return h('div', { className: 'orrt-panelCard', role: 'region', 'aria-label': t('healthTitle') },
+        h('div', { className: 'orrt-panelHead' },
+          h('span', { className: 'orrt-panelSection' }, t('healthTitle')),
+          h('button', {
+            type: 'button', className: 'orrt-healthBtn', disabled: busy,
+            onClick: () => { void props.check() },
+          }, busy ? t('healthChecking') : t('healthCheckNow'))),
+        h('p', { className: 'orrt-panelHint' }, t('healthHint')),
+        health.error ? h('p', { className: 'orrt-recoveryError', role: 'alert' }, t('healthError', { message: health.error })) : null,
+        props.error ? h('p', { className: 'orrt-recoveryError', role: 'alert' }, props.error) : null,
+        health.checkedAt
+          ? h('span', { className: 'orrt-panelHint' }, t('healthUpdated', { time: healthTime(health.checkedAt) }))
+          : null,
+        health.nextCheckAt
+          ? h('span', { className: 'orrt-panelHint' }, t('healthNext', { time: healthTime(health.nextCheckAt) }))
+          : null,
+        models.length === 0
+          ? h('span', { className: 'orrt-panelHint' }, t('healthNoData'))
+          : models.map((entry) => h('div', { key: entry.model, className: 'orrt-panelCard' },
+            h('code', { className: 'orrt-healthSlug' }, String(entry.model)),
+            entry.error
+              ? h('p', { className: 'orrt-recoveryError', role: 'alert' }, t('healthModelError', { model: entry.model, message: entry.error }))
+              : null,
+            Array.isArray(entry.providers) && entry.providers.length > 0
+              ? entry.providers.map((provider) => HealthEndpoints(t, provider))
+              : h('span', { className: 'orrt-panelHint' }, t('healthNoProviders')))))
+    }
+
     function recoveryDoneKey(action) {
       if (action === 'retry-first') return 'recoveryRetryDone'
       if (action === 'clear') return 'recoveryBackDone'
@@ -1871,6 +2032,7 @@ window.__ModuleLoader__.load({
         setFeedback(t(recoveryDoneKey(action)))
       }, [t])
       const recovery = useRecoveryAction(t, onRecoveryDone, refresh)
+      const healthCheck = useHealthCheck(t, refresh)
       if (value === null) {
         return h('div', { className: 'orrt-panel' },
           h('p', { className: 'orrt-panelHint' }, phase === 'error' ? t('panelError', { message: translateDiagnostic(t, errorCode, error, errorParams) }) : t('panelLoading')))
@@ -1913,6 +2075,7 @@ window.__ModuleLoader__.load({
               t, override, busy: recovery.busy, run: recovery.run,
             })))
           : null,
+        h(HealthCard, { t, health: value.health ?? null, busy: healthCheck.busy, error: healthCheck.error, check: healthCheck.check }),
         last === null
           ? h('p', { className: 'orrt-panelHint' }, t('panelNoData'))
           : h('div', { className: 'orrt-panelCard' },

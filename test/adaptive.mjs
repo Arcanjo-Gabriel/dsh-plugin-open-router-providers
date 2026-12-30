@@ -57,13 +57,14 @@ const defaults = {
   enabled: true, cache: true, grace: true, breaker: true, writeGuard: true, paidFallback: false,
 }
 
-function makeConfig({ enabled = true, rules, adaptiveConfig = defaults, sidebar = true, log = false } = {}) {
+function makeConfig({ enabled = true, rules, adaptiveConfig = defaults, sidebar = true, log = false, healthCheck = false } = {}) {
   return {
     enabled: { get: () => enabled },
     rules: { get: () => rules ?? [{ model: MODEL, route: 'or', mode: 'order', providers: ['p1', 'p2'], allowFallbacks: false }] },
     adaptive: adaptiveConfig,
     sidebar,
     log,
+    healthCheck,
   }
 }
 

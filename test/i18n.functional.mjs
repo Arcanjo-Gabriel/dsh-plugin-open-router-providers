@@ -54,6 +54,7 @@ function makeHostFixture(language = 'auto') {
     adaptive: { enabled: false, cache: false, grace: false, breaker: false, writeGuard: false, paidFallback: false },
     sidebar: true,
     log: false,
+    healthCheck: false,
     language: { get: () => language },
   }
   const editor = {
