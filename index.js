@@ -42,10 +42,18 @@ import {
 } from './lib/telemetry.js'
 import { createJsonlLog } from './lib/log.js'
 import {
+  aggregateHealthEndpoints,
+  diffPricing,
   HEALTH_INTERVAL_MS,
+  HEALTH_MANUAL_COOLDOWN_MS,
+  hasPricing,
+  manualCooldownRemainingMs,
   matchConfiguredProviders,
+  mergePricing,
   parseHealthEndpoints,
+  recordHealthSample,
   startHealthScheduler,
+  trendOfUptime,
 } from './lib/health.js'
 
 export const name = 'openrouter-routing'
@@ -64,6 +72,8 @@ const MAX_OBSERVATIONS = 50
 const MAX_TELEMETRY = 200
 const MAX_SESSIONS = 50
 const MAX_TURNS_PER_SESSION = 50
+const MAX_HEALTH_PRICE_BASELINES = 400
+const MAX_HEALTH_PRICE_CHANGES = 50
 const CACHE_WARM_WINDOW_MS = 60 * 60 * 1000
 
 // Per-attempt observation sink. pi-ai invokes the wrapped provider's
@@ -673,6 +683,14 @@ export function apply(ctx, config) {
   // Provider health is public metadata, kept per configured model. It is
   // reported only: it never feeds routing, breakers or recovery decisions.
   const healthState = { checkedAt: null, startedAt: null, nextCheckAt: null, checking: false, error: null, models: [] }
+  // Short, bounded, in-memory history for the UI trend. It is read only by
+  // healthSnapshot (reporting) and never by routing, breakers or recovery.
+  const healthHistory = new Map()
+  // Last normalized public price baseline per route/model/endpoint, plus the
+  // latest detected change for the UI. Reporting only: never routing input.
+  const healthPriceBaselines = new Map()
+  const healthPriceChanges = new Map()
+  let healthLastManualAt = 0
   const healthTimers = new Set()
   let healthAbort
   let healthScheduler
@@ -682,6 +700,8 @@ export function apply(ctx, config) {
   let healthInflight = null
 
   const catalogFor = (model) => providerCache.get(model)
+  const healthHistoryKeyFor = (route, model, kind, slug) => `${route}\u0000${model}\u0000${kind}:${slug}`
+  const healthPriceKeyFor = (route, model, slug) => `${route}\u0000${model}\u0000price:${slug}`
 
   const ensureCatalog = (model) => {
     if (typeof model !== 'string' || !model.includes('/') || model.includes('*')) return Promise.resolve(undefined)
@@ -705,48 +725,113 @@ export function apply(ctx, config) {
   /** Concrete configured OpenRouter models from the rules (wildcards cannot be queried). */
   const healthTargets = () => {
     const settings = readSettings(config)
-    const rules = settings.rules.filter((rule) =>
-      typeof rule.model === 'string' && rule.model.length > 0
-      && rule.model.includes('/') && !rule.model.includes('*') && !rule.model.includes('?'))
-    const unique = [...new Set(rules.map((rule) => rule.model))].sort()
+    const targetsByKey = new Map()
+    const addTarget = (route, model) => {
+      const key = `${route}\u0000${model}`
+      if (targetsByKey.has(key)) return
+      const applied = route === '*'
+        ? findRule(settings.rules, '', model)
+        : findRule(settings.rules, route, model)
+      targetsByKey.set(key, { route, model, providers: applied?.providers ?? [] })
+    }
+    for (const rule of settings.rules) {
+      if (typeof rule.model !== 'string' || rule.model.length === 0
+        || !rule.model.includes('/') || rule.model.includes('*') || rule.model.includes('?')) continue
+      const route = typeof rule.route === 'string' && rule.route.length > 0 ? rule.route : '*'
+      addTarget(route, rule.model)
+    }
+    // Wildcard/prefix rules cannot be queried literally. Resolve them against
+    // the concrete OpenRouter models configured on each source route, so the
+    // health state remains keyed by the real route+model and uses the rule
+    // that actually applies there.
+    for (const source of sourceRoutes(ctx, ownAdapter)) {
+      for (const model of source.models) {
+        const applied = findRule(settings.rules, source.provider, model.id)
+        if (applied === undefined || applied.providers.length === 0) continue
+        addTarget(source.provider, model.id)
+      }
+    }
+    // A route-agnostic rule is represented by concrete route/model entries
+    // when those routes are known; keep the wildcard entry only when nothing
+    // concrete exists (for example in a profile with no adapters yet).
+    const concreteModels = new Set()
+    for (const target of targetsByKey.values()) {
+      if (target.route !== '*') concreteModels.add(target.model)
+    }
+    for (const [key, target] of targetsByKey) {
+      if (target.route === '*' && concreteModels.has(target.model)) targetsByKey.delete(key)
+    }
+    const targets = [...targetsByKey.values()]
+      .sort((left, right) => left.route.localeCompare(right.route) || left.model.localeCompare(right.model))
+    const uniqueModels = [...new Set(targets.map((target) => target.model))].sort()
     return {
       settings,
-      entries: unique.map((model) => ({
+      targets,
+      entries: uniqueModels.map((model) => ({
         model,
         url: `${OPENROUTER_API}/models/${model.split('/').map(encodeURIComponent).join('/')}/endpoints`,
       })),
     }
   }
-
   const healthSnapshot = (now = Date.now()) => {
     const settings = readSettings(config)
+    const active = settings.enabled && settings.healthCheck
+    // The sidebar flag hides the only consumer of health snapshots. In that
+    // state the manual endpoint and the scheduler stay off (no network use),
+    // but the snapshot still describes the configured healthCheck flag.
+    const background = active && settings.sidebar
+    const cooldownRemainingMs = manualCooldownRemainingMs(healthLastManualAt, now, HEALTH_MANUAL_COOLDOWN_MS)
     return {
-      enabled: settings.healthCheck,
+      enabled: active,
+      background,
+      sidebar: settings.sidebar,
       intervalMs: HEALTH_INTERVAL_MS,
       checking: healthState.checking,
       checkedAt: healthState.checkedAt,
       nextCheckAt: healthState.nextCheckAt,
       error: healthState.error,
       interval: HEALTH_INTERVAL_MS,
-      models: healthState.models.map((entry) => ({
-        ...entry,
-        providers: entry.providers.map((provider) => ({
-          slug: provider.slug,
-          endpoints: provider.endpoints,
-          health: provider.endpoints.length === 0
-            ? 'not_listed'
-            : (provider.endpoints.every((endpoint) => endpoint.uptime5m === null && endpoint.uptime30m === null && endpoint.uptime1d === null)
-              ? 'insufficient_data'
-              : 'reported'),
-        })),
-      })),
+      cooldownMs: HEALTH_MANUAL_COOLDOWN_MS,
+      cooldownRemainingMs,
+      cooldownUntil: cooldownRemainingMs > 0 ? healthLastManualAt + HEALTH_MANUAL_COOLDOWN_MS : null,
+      priceChanges: [...healthPriceChanges.values()].sort((left, right) => right.at - left.at),
+      models: healthState.models.map((entry) => {
+        const route = entry.route ?? '*'
+        return {
+          ...entry,
+          providers: entry.providers.map((provider) => {
+            const health = provider.endpoints.length === 0
+              ? 'not_listed'
+              : (provider.endpoints.every((endpoint) => endpoint.uptime5m === null && endpoint.uptime30m === null && endpoint.uptime1d === null)
+                ? 'insufficient_data'
+                : 'reported')
+            const providerSeries = healthHistory.get(healthHistoryKeyFor(route, entry.model, 'provider', provider.slug)) ?? []
+            return {
+              slug: provider.slug,
+              endpoints: provider.endpoints.map((endpoint) => ({
+                ...endpoint,
+                trend: trendOfUptime(healthHistory.get(healthHistoryKeyFor(route, entry.model, 'endpoint', endpoint.slug)) ?? [], 'uptime30m'),
+              })),
+              health,
+              summary: {
+                ...aggregateHealthEndpoints(provider.endpoints),
+                health,
+                trend: trendOfUptime(providerSeries, 'uptime30m'),
+                samples: providerSeries.length,
+              },
+            }
+          }),
+        }
+      }),
       now,
     }
   }
 
   const runHealthCheck = async () => {
-    const { settings, entries } = healthTargets()
-    if (!settings.enabled || !settings.healthCheck || entries.length === 0) {
+    const { settings, targets, entries } = healthTargets()
+    // sidebar:false means nothing shows the result: no scheduled poll and no
+    // manual fetch. Only the state route remains, reporting the current data.
+    if (!settings.enabled || !settings.healthCheck || !settings.sidebar || entries.length === 0) {
       return healthSnapshot()
     }
     if (healthState.checking && healthInflight !== null) return healthInflight
@@ -757,7 +842,7 @@ export function apply(ctx, config) {
     const startedAt = Date.now()
     healthState.checkedAt = null
     healthState.error = null
-    healthState.nextCheckAt = startedAt + HEALTH_INTERVAL_MS
+    healthState.nextCheckAt = settings.sidebar ? startedAt + HEALTH_INTERVAL_MS : null
     const timer = setTimeout(() => controller.abort(), 30000)
     if (typeof timer.unref === 'function') timer.unref()
     healthTimers.add(timer)
@@ -766,20 +851,67 @@ export function apply(ctx, config) {
       try {
         const results = await fetchHealthForModels(entries, controller.signal)
         if (generation !== healthGeneration) return healthSnapshot()
-        const models = []
-        for (const { model } of entries) {
-          const result = results.get(model) ?? { endpoints: null, error: 'no result' }
-          const rule = settings.rules.find((candidate) =>
-            candidate.model === model || (candidate.model.includes('*') && modelMatches(candidate.model, model)))
-          const configured = rule?.providers ?? []
-          models.push({
-            model,
-            providers: matchConfiguredProviders(result.endpoints ?? [], configured),
-            error: result.error,
-          })
-        }
+        const checkedAt = Date.now()
+        const models = targets.map((target) => {
+          const result = results.get(target.model) ?? { endpoints: null, error: 'no result' }
+          const providers = matchConfiguredProviders(result.endpoints ?? [], target.providers)
+          if (result.error === null && Array.isArray(result.endpoints)) {
+            const seenEndpoints = new Set()
+            for (const provider of providers) {
+              recordHealthSample(
+                healthHistory,
+                healthHistoryKeyFor(target.route, target.model, 'provider', provider.slug),
+                { at: checkedAt, ...aggregateHealthEndpoints(provider.endpoints) },
+              )
+              for (const endpoint of provider.endpoints) {
+                if (seenEndpoints.has(endpoint.slug)) continue
+                seenEndpoints.add(endpoint.slug)
+                if (hasPricing(endpoint.pricing)) {
+                  const priceKey = healthPriceKeyFor(target.route, target.model, endpoint.slug)
+                  const previous = healthPriceBaselines.get(priceKey)
+                  const merged = mergePricing(previous, endpoint.pricing)
+                  const changes = diffPricing(previous, endpoint.pricing)
+                  while (healthPriceBaselines.size >= MAX_HEALTH_PRICE_BASELINES && !healthPriceBaselines.has(priceKey)) {
+                    const oldest = healthPriceBaselines.keys().next().value
+                    if (oldest === undefined) break
+                    healthPriceBaselines.delete(oldest)
+                  }
+                  if (previous !== undefined && changes.length > 0) {
+                    while (healthPriceChanges.size >= MAX_HEALTH_PRICE_CHANGES && !healthPriceChanges.has(priceKey)) {
+                      const oldest = healthPriceChanges.keys().next().value
+                      if (oldest === undefined) break
+                      healthPriceChanges.delete(oldest)
+                    }
+                    healthPriceChanges.set(priceKey, {
+                      route: target.route,
+                      model: target.model,
+                      slug: endpoint.slug,
+                      provider: endpoint.provider,
+                      at: checkedAt,
+                      changes,
+                      pricing: merged,
+                    })
+                  }
+                  healthPriceBaselines.set(priceKey, merged)
+                }
+                recordHealthSample(
+                  healthHistory,
+                  healthHistoryKeyFor(target.route, target.model, 'endpoint', endpoint.slug),
+                  {
+                    at: checkedAt,
+                    status: endpoint.status,
+                    uptime5m: endpoint.uptime5m,
+                    uptime30m: endpoint.uptime30m,
+                    uptime1d: endpoint.uptime1d,
+                  },
+                )
+              }
+            }
+          }
+          return { route: target.route, model: target.model, providers, error: result.error }
+        })
         healthState.error = models.every((entry) => entry.error !== null) ? (models[0]?.error ?? null) : null
-        healthState.checkedAt = Date.now()
+        healthState.checkedAt = checkedAt
         healthState.models = models
       } catch (error) {
         if (generation === healthGeneration) {
@@ -792,7 +924,7 @@ export function apply(ctx, config) {
         if (healthAbort === controller) healthAbort = undefined
         if (generation === healthGeneration) {
           healthState.checking = false
-          healthState.nextCheckAt = Date.now() + HEALTH_INTERVAL_MS
+          healthState.nextCheckAt = readSettings(config).sidebar ? Date.now() + HEALTH_INTERVAL_MS : null
           if (healthInflight === inflight) healthInflight = null
         }
       }
@@ -861,6 +993,14 @@ export function apply(ctx, config) {
 
   const clearRecoveryOffer = (route, modelId) => {
     recoveryOffers.delete(recoveryKeyFor(route, modelId))
+  }
+  const clearHealthHistory = () => {
+    healthHistory.clear()
+    healthLastManualAt = 0
+  }
+  const clearHealthPrices = () => {
+    healthPriceBaselines.clear()
+    healthPriceChanges.clear()
   }
 
   const offerRecovery = (sessionId, { route, modelId, reason, tried, order, attempted, maxAttempts, lastError }) => {
@@ -1892,12 +2032,24 @@ export function apply(ctx, config) {
           return
         }
         const settings = readSettings(config)
-        if (!settings.enabled || !settings.healthCheck) {
+        if (!settings.enabled || !settings.healthCheck || !settings.sidebar) {
           sendJson(res, 200, healthSnapshot())
+          return
+        }
+        const remainingMs = manualCooldownRemainingMs(healthLastManualAt, Date.now(), HEALTH_MANUAL_COOLDOWN_MS)
+        if (remainingMs > 0) {
+          sendJson(res, 429, {
+            ...healthSnapshot(),
+            error: 'health check cooldown active',
+            errorCode: 'errorHealthCooldown',
+            errorParams: { seconds: Math.ceil(remainingMs / 1000) },
+            retryAfterMs: remainingMs,
+          })
           return
         }
         // A manual "Check now" during an automatic check must wait for the
         // same in-flight check instead of returning a partial snapshot.
+        healthLastManualAt = Date.now()
         const state = await runHealthCheck()
         sendJson(res, 200, state)
       },
@@ -2022,14 +2174,13 @@ export function apply(ctx, config) {
   /** (Re)start the public health check for the currently configured models. */
   const healthPolicyKey = () => {
     const settings = readSettings(config)
-    const targets = healthTargets().entries.map((entry) => entry.model)
+    const targets = healthTargets().targets
+      .map((entry) => ({ route: entry.route, model: entry.model, providers: entry.providers }))
     return JSON.stringify({
       enabled: settings.enabled,
       healthCheck: settings.healthCheck,
-      models: targets,
-      providers: settings.rules
-        .filter((rule) => targets.includes(rule.model))
-        .map((rule) => ({ model: rule.model, providers: rule.providers })),
+      sidebar: settings.sidebar,
+      targets,
     })
   }
   const stopHealthScheduler = () => {
@@ -2042,6 +2193,8 @@ export function apply(ctx, config) {
     for (const timer of healthTimers) clearTimeout(timer)
     healthTimers.clear()
     healthState.checking = false
+    clearHealthHistory()
+    clearHealthPrices()
   }
   const syncHealthScheduler = () => {
     const key = healthPolicyKey()
@@ -2053,6 +2206,7 @@ export function apply(ctx, config) {
     healthState.models = []
     healthState.checkedAt = null
     healthState.error = null
+    clearHealthHistory()
     if (!settings.enabled || !settings.healthCheck) {
       healthState.nextCheckAt = null
       return
@@ -2062,8 +2216,12 @@ export function apply(ctx, config) {
       healthState.nextCheckAt = null
       return
     }
-    healthState.nextCheckAt = Date.now() + HEALTH_INTERVAL_MS
-    healthScheduler = startHealthScheduler({ run: runHealthCheck })
+    healthState.nextCheckAt = settings.sidebar ? Date.now() + HEALTH_INTERVAL_MS : null
+    // With sidebar: false the UI is hidden. Keep the manual endpoint and a
+    // check on policy changes, but do not poll in background without users.
+    healthScheduler = settings.sidebar
+      ? startHealthScheduler({ run: runHealthCheck })
+      : undefined
   }
   ctx.on('llm/adapters-updated', () => {
     syncHealthScheduler()
@@ -2075,6 +2233,10 @@ export function apply(ctx, config) {
   // (or an in-flight public metadata check) behind. `ctx.effect` is disposed
   // by the Host when this plugin instance unloads.
   ctx.effect(() => () => { stopHealthScheduler() }, 'openrouter-routing: public health scheduler')
+  ctx.effect(() => () => {
+    clearHealthHistory()
+    clearHealthPrices()
+  }, 'openrouter-routing: public health history')
   syncHealthScheduler()
 
   return {

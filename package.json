@@ -1,6 +1,6 @@
 {
   "name": "dsh-openrouter-routing",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "private": true,
   "description": "Choose the OpenRouter upstream provider for each configured model, with a configuration page under Plugins in DeepSeek Harness.",
   "license": "MIT",

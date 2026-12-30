@@ -17,12 +17,13 @@ const MODEL = 'deepseek/deepseek-v4.1-flash-1214'
 const API_STATE = '/api/openrouter-routing/state'
 const API_RECOVERY = '/api/openrouter-routing/recovery'
 
-function makeState({ withOffer = true, override = null } = {}) {
+function makeState({ withOffer = true, override = null, health = null } = {}) {
   return {
     enabled: true,
     sidebar: true,
     language: 'en',
     recoveryPending: withOffer,
+    health,
     recoveryDurationsMs: [600000, 1800000, 3600000],
     defaultRecoveryMs: 600000,
     recovery: {
@@ -329,4 +330,141 @@ test('the UI renders a localized failure and a busy label while applying a choic
   assert.match(clientSource, /t\('recoveryApplying'\)/)
   assert.match(clientSource, /className: 'orrt-recoveryError', role: 'alert'/)
   assert.match(clientSource, /translateDiagnostic\(t, code, message\)/)
+})
+
+test('the recovery card shows the recent 5/30-minute uptime of each configured provider', async () => {
+  const health = {
+    enabled: true, checking: false, checkedAt: Date.parse('2026-12-30T13:00:00Z'),
+    models: [{
+      route: 'or', model: MODEL, error: null,
+      providers: [
+        {
+          slug: 'p1', health: 'reported',
+          summary: { status: 0, uptime5m: 99.4, uptime30m: 97.2, uptime1d: 99, endpointCount: 1 },
+          endpoints: [],
+        },
+        {
+          slug: 'p2', health: 'reported',
+          summary: { status: -1, uptime5m: null, uptime30m: 80, uptime1d: null, endpointCount: 1 },
+          endpoints: [],
+        },
+      ],
+    }],
+  }
+  const ui = createUiHarness(makeState({ health }))
+  const tree = await ui.waitFor((candidate) => /Recent public uptime/.test(textOf(candidate)), 'recovery health rows')
+  const text = textOf(tree)
+  assert.match(text, /p1 — 5 min 99\.4% · 30 min 97\.2%/)
+  assert.match(text, /p2 — 5 min — · 30 min 80\.0%/)
+  assert.match(text, /Last check at/)
+  assert.equal((text.match(/Recent public uptime/g) ?? []).length, 1)
+  // The recovery choice is still entirely manual: no POST is emitted while rendering.
+  assert.deepEqual(ui.posts, [])
+})
+
+test('the recovery card shows a dash for a provider missing from health data and does not use another route/model', async () => {
+  const health = {
+    enabled: true, checking: false, checkedAt: Date.parse('2026-12-30T13:00:00Z'),
+    models: [{
+      route: 'other-route', model: MODEL, error: null,
+      providers: [{
+        slug: 'p1', health: 'reported',
+        summary: { status: 0, uptime5m: 100, uptime30m: 100, uptime1d: 100, endpointCount: 1 },
+        endpoints: [],
+      }],
+    }],
+  }
+  const ui = createUiHarness(makeState({ health }))
+  const tree = await ui.waitFor((candidate) => button(candidate, 'Try again from the first provider') !== undefined, 'offer')
+  const text = textOf(tree)
+  assert.match(text, /Recent public uptime/)
+  assert.match(text, /No health data yet for this route and model/)
+  assert.match(text, /p1 — 5 min — · 30 min —/)
+  assert.match(text, /p2 — 5 min — · 30 min —/)
+  assert.equal(/100\.0%/.test(text), false, 'health from another route is never shown as this route\'s data')
+})
+
+test('without any health snapshot the recovery card keeps working with unknown uptime', async () => {
+  const ui = createUiHarness(makeState({ health: null }))
+  const tree = await ui.waitFor((candidate) => button(candidate, 'Try again from the first provider') !== undefined, 'offer')
+  assert.equal(/Recent public uptime/.test(textOf(tree)), false, 'nothing invented when no health snapshot exists')
+  assert.deepEqual(ui.posts, [])
+})
+
+test('the composer recovery card also shows per-provider uptime and stays manual', async () => {
+  const health = {
+    enabled: true, checking: false, checkedAt: Date.parse('2026-12-30T13:00:00Z'),
+    models: [{
+      route: 'or', model: MODEL, error: null,
+      providers: [{
+        slug: 'p1', health: 'reported',
+        summary: { status: 0, uptime5m: 100, uptime30m: 95, uptime1d: 99, endpointCount: 1 },
+        endpoints: [],
+      }],
+    }],
+  }
+  const ui = createUiHarness(makeState({ health }))
+  const tree = await ui.waitFor((candidate) => /p1 — 5 min 100\.0% · 30 min 95\.0%/.test(textOf(candidate)), 'composer uptime')
+  assert.match(textOf(tree), /p2 — 5 min — · 30 min —/)
+  assert.deepEqual(ui.posts, [], 'showing health never applies a recovery action')
+  assert.equal(button(tree, 'Use OpenRouter directly') !== undefined, true)
+})
+
+test('a multi-endpoint provider in the recovery card is aggregated and can be expanded', async () => {
+  const health = {
+    enabled: true, checking: false, checkedAt: Date.parse('2026-12-30T13:00:00Z'),
+    models: [{
+      route: 'or', model: MODEL, error: null,
+      providers: [
+        {
+          slug: 'fireworks', health: 'reported',
+          summary: { status: -1, uptime5m: 90, uptime30m: 80, uptime1d: 99, endpointCount: 2 },
+          endpoints: [
+            { slug: 'fireworks/flex', status: 0, uptime5m: 90, uptime30m: 80, uptime1d: 99 },
+            { slug: 'fireworks/spot/flex', status: -1, uptime5m: null, uptime30m: 80, uptime1d: null },
+          ],
+        },
+        {
+          slug: 'p2', health: 'not_listed', summary: { status: null, uptime5m: null, uptime30m: null, uptime1d: null, endpointCount: 0 },
+          endpoints: [],
+        },
+      ],
+    }],
+  }
+  const state = makeState({ health })
+  state.recovery.offers[0].tried = ['fireworks', 'p2']
+  state.recovery.offers[0].order = ['fireworks', 'p2']
+  const ui = createUiHarness(state)
+  let tree = await ui.waitFor((candidate) => /fireworks — 5 min 90\.0% · 30 min 80\.0%/.test(textOf(candidate)), 'aggregate recovery row')
+  let text = textOf(tree)
+  assert.match(text, /p2 — 5 min — · 30 min —/)
+  assert.equal(/fireworks\/flex/.test(text), false)
+  const show = button(tree, 'Show endpoints')
+  assert.ok(show)
+  show.props.onClick()
+  tree = await ui.waitFor((candidate) => /fireworks\/spot\/flex/.test(textOf(candidate)), 'expanded recovery variants')
+  text = textOf(tree)
+  assert.match(text, /fireworks\/flex — 5 min 90\.0% · 30 min 80\.0%/)
+  assert.match(text, /fireworks\/spot\/flex — 5 min — · 30 min 80\.0%/)
+  assert.ok(button(tree, 'Hide endpoints'))
+  assert.deepEqual(ui.posts, [], 'expanding health data never changes recovery mode')
+})
+
+test('a catalog price change produces a composer notice without applying any recovery action', async () => {
+  const health = {
+    enabled: true, checking: false, checkedAt: Date.parse('2026-12-30T13:00:00Z'),
+    priceChanges: [{
+      route: 'or', model: MODEL, slug: 'p1', at: Date.parse('2026-12-30T13:00:00Z'),
+      changes: [{ field: 'prompt', before: 0.000000028, after: 0.000000035 }],
+      pricing: { prompt: 0.000000035, completion: 0.00000015, cacheRead: null, cacheWrite: null },
+    }],
+    models: [{
+      route: 'or', model: MODEL, error: null,
+      providers: [{ slug: 'p1', health: 'reported', summary: { status: 0, uptime5m: 100, uptime30m: 100, uptime1d: 100, endpointCount: 1 }, endpoints: [] }],
+    }],
+  }
+  const ui = createUiHarness(makeState({ health }))
+  const tree = await ui.waitFor((candidate) => /catalog price change/.test(textOf(candidate)), 'price notice')
+  assert.match(textOf(tree), /1 catalog price change\(s\) detected since the previous health check/)
+  assert.deepEqual(ui.posts, [], 'a price alert never changes the recovery mode')
 })

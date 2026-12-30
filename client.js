@@ -19,6 +19,8 @@ window.__ModuleLoader__.load({
     const DEFAULT_RECOVERY_MS = 600000
     const NS = 'openrouter-routing'
     const PACKAGE_NAME = 'dsh-openrouter-routing'
+    const DIAGNOSTICS_ID = PACKAGE_NAME + '-diagnostics'
+    const DIAGNOSTICS_KIND = 'openrouter-routing-diagnostics'
     const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/
 
     let keyCounter = 0
@@ -256,6 +258,8 @@ window.__ModuleLoader__.load({
       healthNoData: "No health check yet for the configured models.",
       healthChecking: "Checking…",
       healthCheckNow: "Check now",
+      healthCooldown: "Check again in {seconds} s",
+      errorHealthCooldown: "Please wait {seconds} s before checking health again.",
       healthUpdated: "Updated at {time}",
       healthNext: "Next automatic check at {time}",
       healthOperational: "Operational",
@@ -271,6 +275,28 @@ window.__ModuleLoader__.load({
       health1d: "24 h",
       healthQuant: "Quantization",
       healthNoProviders: "No configured providers in the rule.",
+      healthEndpointsCount: "{n} endpoints",
+      healthShowEndpoints: "Show endpoints",
+      healthHideEndpoints: "Hide endpoints",
+      healthWorstHint: "Worst value across these endpoints",
+      healthTrendLabel: "30 min trend",
+      healthTrendUp: "recovering",
+      healthTrendDown: "falling",
+      healthTrendStable: "stable",
+      priceChangesTitle: "Catalog price changes",
+      priceChangesHint: "Compared with the previous public health check. Prices are USD per 1M tokens. Detection only: routing is not changed.",
+      priceNoChanges: "No price change detected since the previous check.",
+      priceFieldPrompt: "input",
+      priceFieldCompletion: "output",
+      priceFieldCacheRead: "cache read",
+      priceFieldCacheWrite: "cache write",
+      priceChangedNotice: "{n} catalog price change(s) detected since the previous health check. Open the OpenRouter panel for details.",
+      diagnosticsTitle: "Routing diagnostics",
+      diagnosticsHint: "Breaker cooldowns, warnings, sticky providers and log state. Less frequently needed than usage and recovery.",
+      openDiagnosticsTab: "Open diagnostics tab",
+      recoveryHealthTitle: "Recent public uptime (last health check)",
+      recoveryHealthNoData: "No health data yet for this route and model",
+      recoveryHealthLastCheck: "Last check at {time}",
       errorAllProvidersFailed: 'all configured providers failed',
       },
       fr: {
@@ -491,6 +517,8 @@ window.__ModuleLoader__.load({
       healthNoData: "Aucune vérification de santé pour les modèles configurés pour le moment.",
       healthChecking: "Vérification…",
       healthCheckNow: "Vérifier maintenant",
+      healthCooldown: "Nouvelle vérification dans {seconds} s",
+      errorHealthCooldown: "Attends {seconds} s avant de relancer la vérification.",
       healthUpdated: "Mis à jour à {time}",
       healthNext: "Prochaine vérification automatique à {time}",
       healthOperational: "Opérationnel",
@@ -506,6 +534,28 @@ window.__ModuleLoader__.load({
       health1d: "24 h",
       healthQuant: "Quantification",
       healthNoProviders: "Aucun fournisseur configuré dans la règle.",
+      healthEndpointsCount: "{n} points de terminaison",
+      healthShowEndpoints: "Afficher les points de terminaison",
+      healthHideEndpoints: "Masquer les points de terminaison",
+      healthWorstHint: "Pire valeur parmi ces points de terminaison",
+      healthTrendLabel: "Tendance sur 30 min",
+      healthTrendUp: "en reprise",
+      healthTrendDown: "en baisse",
+      healthTrendStable: "stable",
+      priceChangesTitle: "Changements de prix du catalogue",
+      priceChangesHint: "Comparés à la vérification publique précédente. Prix en USD par million de jetons. Détection seulement : le routage n’est pas modifié.",
+      priceNoChanges: "Aucun changement de prix depuis la vérification précédente.",
+      priceFieldPrompt: "entrée",
+      priceFieldCompletion: "sortie",
+      priceFieldCacheRead: "cache lu",
+      priceFieldCacheWrite: "cache écrit",
+      priceChangedNotice: "{n} changement(s) de prix du catalogue depuis la vérification précédente. Ouvre le panneau OpenRouter pour les détails.",
+      diagnosticsTitle: "Diagnostics de routage",
+      diagnosticsHint: "Cooldowns du disjoncteur, avertissements, fournisseurs fixes et état du journal. Moins souvent nécessaire que l’usage et la récupération.",
+      openDiagnosticsTab: "Ouvrir l’onglet Diagnostics",
+      recoveryHealthTitle: "Disponibilité publique récente (dernière vérification)",
+      recoveryHealthNoData: "Aucune donnée de santé pour cette route et ce modèle",
+      recoveryHealthLastCheck: "Dernière vérification à {time}",
       errorAllProvidersFailed: 'tous les fournisseurs configurés ont échoué',
       },
       pt: {
@@ -726,6 +776,8 @@ window.__ModuleLoader__.load({
       healthNoData: "Ainda sem verificação de estado para os modelos configurados.",
       healthChecking: "A verificar…",
       healthCheckNow: "Verificar agora",
+      healthCooldown: "Verificar novamente dentro de {seconds} s",
+      errorHealthCooldown: "Aguarda {seconds} s antes de voltar a verificar o estado.",
       healthUpdated: "Atualizado às {time}",
       healthNext: "Próxima verificação automática às {time}",
       healthOperational: "Operacional",
@@ -741,6 +793,28 @@ window.__ModuleLoader__.load({
       health1d: "24 h",
       healthQuant: "Quantização",
       healthNoProviders: "Sem provedores configurados na regra.",
+      healthEndpointsCount: "{n} endpoints",
+      healthShowEndpoints: "Mostrar endpoints",
+      healthHideEndpoints: "Ocultar endpoints",
+      healthWorstHint: "Pior valor entre estes endpoints",
+      healthTrendLabel: "Tendência de 30 min",
+      healthTrendUp: "a recuperar",
+      healthTrendDown: "a cair",
+      healthTrendStable: "estável",
+      priceChangesTitle: "Alterações de preço do catálogo",
+      priceChangesHint: "Comparadas com a verificação pública anterior. Preços em USD por 1M de tokens. Apenas deteção: o roteamento não é alterado.",
+      priceNoChanges: "Sem alteração de preço desde a verificação anterior.",
+      priceFieldPrompt: "entrada",
+      priceFieldCompletion: "saída",
+      priceFieldCacheRead: "cache lida",
+      priceFieldCacheWrite: "cache escrita",
+      priceChangedNotice: "{n} alteração(ões) de preço do catálogo desde a verificação anterior. Abre o painel OpenRouter para os detalhes.",
+      diagnosticsTitle: "Diagnóstico de roteamento",
+      diagnosticsHint: "Pausas do disjuntor, avisos, provedores fixos e estado do registo. Menos vezes necessários do que o gasto e a recuperação.",
+      openDiagnosticsTab: "Abrir separador de diagnóstico",
+      recoveryHealthTitle: "Uptime público recente (última verificação)",
+      recoveryHealthNoData: "Ainda sem dados de saúde para esta rota e modelo",
+      recoveryHealthLastCheck: "Última verificação às {time}",
       errorAllProvidersFailed: 'todos os provedores configurados falharam',
       },
     }
@@ -965,7 +1039,8 @@ window.__ModuleLoader__.load({
       '.orrt-sideBtn:hover,.orrt-sideBtn:focus-visible{background:var(--dsw-alias-bg-module-platform,#eef0f4);color:var(--dsw-alias-label-primary,#1f2328);outline:none}',
       '.orrt-sideBtnGlyph{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;font-size:12px}',
       '.orrt-sideBtnLabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '.orrt-panel{display:flex;flex-direction:column;gap:10px;padding:12px;min-width:0;color:var(--dsw-alias-label-primary,#1f2328);font-size:13px;line-height:1.45}',
+      '.orrt-panel{display:flex;flex:1 1 auto;flex-direction:column;gap:10px;padding:12px;min-width:0;min-height:0;height:100%;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;color:var(--dsw-alias-label-primary,#1f2328);font-size:13px;line-height:1.45}',
+      '.orrt-panel>*{flex:0 0 auto}',
       '.orrt-panelHead{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}',
       '.orrt-panelTitle{font-size:14px;font-weight:600;margin:0}',
       '.orrt-panelHint{font-size:12px;line-height:1.55;color:var(--dsw-alias-label-tertiary,#8b93a1);margin:0}',
@@ -990,11 +1065,15 @@ window.__ModuleLoader__.load({
       '.orrt-healthBtn{appearance:none;border:1px solid var(--dsw-alias-border-l1,#d0d5dd);border-radius:6px;background:none;color:var(--dsw-alias-label-primary,#1f2328);font:inherit;font-size:11px;line-height:1.4;padding:3px 8px;cursor:pointer}',
       '.orrt-healthBtn:disabled{opacity:.45;cursor:default}',
       '.orrt-healthBtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4f6ef7);outline-offset:1px}',
+      '.orrt-priceChange{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;font-size:11px;color:var(--dsw-alias-label-tertiary,#8b93a1);min-width:0}',
+      '.orrt-priceChange code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;color:var(--dsw-alias-label-primary,#1f2328);overflow-wrap:anywhere}',
       '.orrt-noticeWrap{display:flex;flex-direction:column;gap:6px;padding:0 12px 8px;min-width:0}',
       '.orrt-notice{border:1px solid var(--dsw-alias-state-warn-primary,#b45309);border-radius:8px;padding:7px 10px;display:flex;gap:8px;align-items:flex-start;justify-content:space-between;background:var(--dsw-alias-bg-layer-2,#f7f8fa);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary,#1f2328);min-width:0}',
       '.orrt-noticeText{min-width:0;overflow-wrap:anywhere}',
       '.orrt-recoveryCard{border:1px solid var(--dsw-alias-state-warn-primary,#b45309);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-2,#f7f8fa);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary,#1f2328);min-width:0}',
       '.orrt-recoveryCard.orrt-recoveryActive{border-color:var(--dsw-alias-brand-primary,#4f6ef7)}',
+      '.orrt-recoveryHealth{display:flex;flex-direction:column;gap:3px;min-width:0}',
+      '.orrt-recoveryHealthRow{display:flex;flex-direction:column;gap:2px;min-width:0}',
       '.orrt-recoveryTitle{font-size:12px;font-weight:600;overflow-wrap:anywhere}',
       '.orrt-recoveryText,.orrt-recoveryHint{overflow-wrap:anywhere}',
       '.orrt-recoveryHint{color:var(--dsw-alias-label-tertiary,#8b93a1);font-size:11px}',
@@ -1810,7 +1889,13 @@ window.__ModuleLoader__.load({
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err)
           const code = err instanceof Error && typeof err.code === 'string' ? err.code : ''
-          setError(t('healthError', { message: translateDiagnostic(t, code, message) }))
+          if (code === 'errorHealthCooldown') {
+            const seconds = err instanceof Error && err.params && Number.isFinite(err.params.seconds)
+              ? err.params.seconds : '?'
+            setError(t('errorHealthCooldown', { seconds }))
+          } else {
+            setError(t('healthError', { message: translateDiagnostic(t, code, message) }))
+          }
         } finally {
           setBusy(false)
         }
@@ -1832,25 +1917,125 @@ window.__ModuleLoader__.load({
       return `${t('healthUnavailable')} (${t('healthStatusUnknown', { status: endpoint.status })})`
     }
 
-    function HealthEndpoints(t, provider) {
+    function healthUptime(value) {
+      return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}%` : '—'
+    }
+
+    function pricePerMillion(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+      const perMillion = value * 1000000
+      if (perMillion === 0) return '$0'
+      const digits = perMillion >= 1 ? 2 : (perMillion >= 0.01 ? 4 : 6)
+      return `$${perMillion.toFixed(digits).replace(/0+$/, '').replace(/\.$/, '')}`
+    }
+
+    function priceFieldLabel(t, field) {
+      if (field === 'prompt') return t('priceFieldPrompt')
+      if (field === 'completion') return t('priceFieldCompletion')
+      if (field === 'cacheRead') return t('priceFieldCacheRead')
+      if (field === 'cacheWrite') return t('priceFieldCacheWrite')
+      return String(field)
+    }
+
+    function healthPriceLine(t, pricing) {
+      if (pricing === null || typeof pricing !== 'object') return null
+      const parts = []
+      if (typeof pricing.prompt === 'number' && Number.isFinite(pricing.prompt)) {
+        parts.push(`${t('priceFieldPrompt')} ${pricePerMillion(pricing.prompt)}`)
+      }
+      if (typeof pricing.completion === 'number' && Number.isFinite(pricing.completion)) {
+        parts.push(`${t('priceFieldCompletion')} ${pricePerMillion(pricing.completion)}`)
+      }
+      if (typeof pricing.cacheRead === 'number' && Number.isFinite(pricing.cacheRead)) {
+        parts.push(`${t('priceFieldCacheRead')} ${pricePerMillion(pricing.cacheRead)}`)
+      }
+      return parts.length > 0 ? parts.join(' · ') : null
+    }
+
+    function healthTrendText(t, trend) {
+      if (trend === 'up') return t('healthTrendUp')
+      if (trend === 'down') return t('healthTrendDown')
+      if (trend === 'stable') return t('healthTrendStable')
+      return null
+    }
+
+    function healthProviderSummary(provider) {
+      const summary = provider?.summary
+      if (summary !== null && typeof summary === 'object') return summary
+      const endpoints = Array.isArray(provider?.endpoints) ? provider.endpoints : []
+      const worst = (field) => {
+        const values = endpoints.map((endpoint) => endpoint?.[field])
+        if (values.length === 0 || values.some((value) => typeof value !== 'number' || !Number.isFinite(value))) return null
+        return Math.min(...values)
+      }
+      const statuses = endpoints.map((endpoint) => endpoint?.status)
+        .filter((value) => typeof value === 'number' && Number.isFinite(value))
+      const failing = statuses.find((value) => value !== 0)
+      return {
+        status: failing !== undefined
+          ? failing
+          : (endpoints.length > 0 && statuses.length === endpoints.length ? 0 : null),
+        uptime5m: worst('uptime5m'),
+        uptime30m: worst('uptime30m'),
+        uptime1d: worst('uptime1d'),
+        endpointCount: endpoints.length,
+      }
+    }
+
+    function healthMenuText(t, provider, summary) {
+      const status = { status: summary.status }
+      return healthStateText(t, provider.health, status)
+    }
+
+    function HealthEndpoints(props) {
+      const t = props.t
+      const provider = props.provider
+      const [expanded, setExpanded] = useState(false)
+      const endpoints = Array.isArray(provider.endpoints) ? provider.endpoints : []
+      const summary = healthProviderSummary(provider)
+      const aggregate = endpoints.length > 1
       return h('div', { key: provider.slug, className: 'orrt-healthRow' },
-        h('code', { className: 'orrt-healthSlug' }, String(provider.slug)),
-        provider.endpoints.length === 0
+        h('div', { className: 'orrt-healthRow' },
+          h('code', { className: 'orrt-healthSlug' }, String(provider.slug)),
+          aggregate
+            ? h('span', { className: 'orrt-healthMeta', title: t('healthWorstHint') }, t('healthEndpointsCount', { n: endpoints.length }))
+            : null,
+          aggregate
+            ? h('button', {
+              type: 'button', className: 'orrt-healthBtn', 'aria-expanded': expanded,
+              onClick: () => setExpanded((value) => !value),
+            }, expanded ? t('healthHideEndpoints') : t('healthShowEndpoints'))
+            : null),
+        endpoints.length === 0
           ? h('span', { className: 'orrt-healthMeta orrt-healthWarn' }, t('healthNotListed'))
-          : provider.endpoints.map((endpoint) => h('div', { key: endpoint.slug, className: 'orrt-healthRow' },
-            h('code', { className: 'orrt-healthSlug' }, String(endpoint.slug)),
-            h('span', {
-              className: `orrt-healthMeta ${endpoint.status === 0 ? 'orrt-healthOk' : 'orrt-healthErr'}`,
-            }, healthStateText(t, provider.health, endpoint)),
-            h('span', { className: 'orrt-healthMeta' },
-              `${t('health5m')} ${endpoint.uptime5m === null ? '—' : `${Number(endpoint.uptime5m).toFixed(1)}%`}`),
-            h('span', { className: 'orrt-healthMeta' },
-              `${t('health30m')} ${endpoint.uptime30m === null ? '—' : `${Number(endpoint.uptime30m).toFixed(1)}%`}`),
-            h('span', { className: 'orrt-healthMeta' },
-              `${t('health1d')} ${endpoint.uptime1d === null ? '—' : `${Number(endpoint.uptime1d).toFixed(1)}%`}`),
-            endpoint.quantization
-              ? h('span', { className: 'orrt-healthMeta' }, `${t('healthQuant')}: ${endpoint.quantization}`)
-              : null)))
+          : aggregate && !expanded
+            ? h('div', { className: 'orrt-healthRow' },
+              h('span', {
+                className: `orrt-healthMeta ${summary.status === 0 ? 'orrt-healthOk' : 'orrt-healthErr'}`,
+              }, healthMenuText(t, provider, summary)),
+              h('span', { className: 'orrt-healthMeta' }, `${t('health5m')} ${healthUptime(summary.uptime5m)}`),
+              h('span', { className: 'orrt-healthMeta' }, `${t('health30m')} ${healthUptime(summary.uptime30m)}`),
+              h('span', { className: 'orrt-healthMeta' }, `${t('health1d')} ${healthUptime(summary.uptime1d)}`),
+              healthTrendText(t, summary.trend)
+                ? h('span', { className: 'orrt-healthMeta' }, `${t('healthTrendLabel')}: ${healthTrendText(t, summary.trend)}`)
+                : null)
+            : endpoints.map((endpoint) => h('div', { key: endpoint.slug, className: 'orrt-healthRow' },
+              h('code', { className: 'orrt-healthSlug' }, String(endpoint.slug)),
+              h('span', {
+                className: `orrt-healthMeta ${endpoint.status === 0 ? 'orrt-healthOk' : 'orrt-healthErr'}`,
+              }, healthStateText(t, provider.health, endpoint)),
+              h('span', { className: 'orrt-healthMeta' }, `${t('health5m')} ${healthUptime(endpoint.uptime5m)}`),
+              h('span', { className: 'orrt-healthMeta' }, `${t('health30m')} ${healthUptime(endpoint.uptime30m)}`),
+              h('span', { className: 'orrt-healthMeta' }, `${t('health1d')} ${healthUptime(endpoint.uptime1d)}`),
+              healthTrendText(t, endpoint.trend)
+                ? h('span', { className: 'orrt-healthMeta' }, `${t('healthTrendLabel')}: ${healthTrendText(t, endpoint.trend)}`)
+                : null,
+              endpoint.quantization
+                ? h('span', { className: 'orrt-healthMeta' }, `${t('healthQuant')}: ${endpoint.quantization}`)
+                : null,
+              healthPriceLine(t, endpoint.pricing)
+                ? h('span', { className: 'orrt-healthMeta' }, healthPriceLine(t, endpoint.pricing))
+                : null)))
     }
 
     function HealthCard(props) {
@@ -1859,13 +2044,16 @@ window.__ModuleLoader__.load({
       if (health === null || health.enabled === false) return null
       const models = Array.isArray(health.models) ? health.models : []
       const busy = props.busy || health.checking === true
+      const cooldownSeconds = typeof health.cooldownRemainingMs === 'number' && health.cooldownRemainingMs > 0
+        ? Math.max(1, Math.ceil(health.cooldownRemainingMs / 1000)) : 0
+      const cooling = cooldownSeconds > 0
       return h('div', { className: 'orrt-panelCard', role: 'region', 'aria-label': t('healthTitle') },
         h('div', { className: 'orrt-panelHead' },
           h('span', { className: 'orrt-panelSection' }, t('healthTitle')),
           h('button', {
-            type: 'button', className: 'orrt-healthBtn', disabled: busy,
+            type: 'button', className: 'orrt-healthBtn', disabled: busy || cooling,
             onClick: () => { void props.check() },
-          }, busy ? t('healthChecking') : t('healthCheckNow'))),
+          }, busy ? t('healthChecking') : (cooling ? t('healthCooldown', { seconds: cooldownSeconds }) : t('healthCheckNow')))),
         h('p', { className: 'orrt-panelHint' }, t('healthHint')),
         health.error ? h('p', { className: 'orrt-recoveryError', role: 'alert' }, t('healthError', { message: health.error })) : null,
         props.error ? h('p', { className: 'orrt-recoveryError', role: 'alert' }, props.error) : null,
@@ -1875,15 +2063,33 @@ window.__ModuleLoader__.load({
         health.nextCheckAt
           ? h('span', { className: 'orrt-panelHint' }, t('healthNext', { time: healthTime(health.nextCheckAt) }))
           : null,
+        Array.isArray(health.priceChanges) && health.priceChanges.length > 0
+          ? h('div', { className: 'orrt-panelCard orrt-panelWarn', role: 'alert' },
+            h('span', { className: 'orrt-panelSection' }, t('priceChangesTitle')),
+            h('span', { className: 'orrt-panelHint' }, t('priceChangesHint')),
+            health.priceChanges.map((change, index) => h('div', {
+              key: `${change.route}\u0000${change.model}\u0000${change.slug}\u0000${change.at}:${index}`,
+              className: 'orrt-priceChange',
+            },
+            h('code', null, `${change.route && change.route !== '*' ? `${change.route} → ` : ''}${change.model} / ${change.slug}`),
+            Array.isArray(change.changes)
+              ? change.changes.map((entry) => h('span', { key: entry.field },
+                `${priceFieldLabel(t, entry.field)} ${pricePerMillion(entry.before)} → ${pricePerMillion(entry.after)}`))
+              : null,
+            h('span', null, healthTime(change.at)))))
+          : null,
         models.length === 0
           ? h('span', { className: 'orrt-panelHint' }, t('healthNoData'))
-          : models.map((entry) => h('div', { key: entry.model, className: 'orrt-panelCard' },
-            h('code', { className: 'orrt-healthSlug' }, String(entry.model)),
+          : models.map((entry) => h('div', { key: `${entry.route ?? '*'}::${entry.model}`, className: 'orrt-panelCard' },
+            h('code', { className: 'orrt-healthSlug' }, entry.route && entry.route !== '*'
+              ? `${entry.route} → ${entry.model}` : String(entry.model)),
             entry.error
               ? h('p', { className: 'orrt-recoveryError', role: 'alert' }, t('healthModelError', { model: entry.model, message: entry.error }))
               : null,
             Array.isArray(entry.providers) && entry.providers.length > 0
-              ? entry.providers.map((provider) => HealthEndpoints(t, provider))
+              ? entry.providers.map((provider) => h(HealthEndpoints, {
+                key: provider.slug, t, provider,
+              }))
               : h('span', { className: 'orrt-panelHint' }, t('healthNoProviders')))))
     }
 
@@ -1896,11 +2102,13 @@ window.__ModuleLoader__.load({
     function RecoveryOfferCard(props) {
       const t = props.t
       const offer = props.offer ?? {}
+      const health = props.health ?? null
       const durations = Array.isArray(props.durations) && props.durations.length > 0
         ? props.durations : RECOVERY_DURATIONS_MS
       const defaultDuration = durations.includes(props.defaultDurationMs)
         ? props.defaultDurationMs : durations[0]
       const [durationMs, setDurationMs] = useState(defaultDuration)
+      const [expandedProvider, setExpandedProvider] = useState('')
       const model = String(offer.model ?? '')
       const providers = Array.isArray(offer.tried) && offer.tried.length > 0
         ? offer.tried.join(', ')
@@ -1908,6 +2116,15 @@ window.__ModuleLoader__.load({
       const detail = offer.attempted === 0
         ? t('recoveryOfferCooling', { providers })
         : t('recoveryOfferFailed', { providers, error: offer.lastError || t('unknownError') })
+      const routeMatched = health !== null && Array.isArray(health.models)
+        ? health.models.find((entry) => entry.model === String(offer.model ?? '')
+          && entry.route === offer.route)
+        : undefined
+      const healthModel = health !== null && Array.isArray(health.models)
+        ? (routeMatched ?? health.models.find((entry) => entry.model === String(offer.model ?? '') && entry.route === '*'))
+        : undefined
+      const healthProviders = healthModel !== undefined && Array.isArray(healthModel.providers)
+        ? healthModel.providers : null
       const busy = props.busy !== ''
       return h('div', {
         className: 'orrt-recoveryCard', role: 'group', 'aria-label': t('panelRecovery'),
@@ -1916,6 +2133,43 @@ window.__ModuleLoader__.load({
         h('span', { className: 'orrt-recoveryTitle' }, t('recoveryOfferTitle', { model })),
         h('span', { className: 'orrt-recoveryHint' }, t('recoveryScope', { model, route: String(offer.route ?? '') })),
         h('span', { className: 'orrt-recoveryText' }, detail),
+        health !== null && health.enabled !== false
+          ? h('div', { className: 'orrt-recoveryHealth' },
+            h('span', { className: 'orrt-recoveryHint' }, t('recoveryHealthTitle')),
+            healthProviders === null || !Array.isArray(offer.order) || offer.order.length === 0
+              ? h('span', { className: 'orrt-recoveryHint' }, t('recoveryHealthNoData'))
+              : offer.order.map((slug) => {
+                const provider = healthProviders.find((entry) => entry.slug === slug)
+                const summary = healthProviderSummary(provider)
+                const endpoints = Array.isArray(provider?.endpoints) ? provider.endpoints : []
+                const expandable = endpoints.length > 1
+                const expanded = expandable && expandedProvider === slug
+                return h('div', { key: slug, className: 'orrt-recoveryHealthRow' },
+                  h('div', { className: 'orrt-recoveryRow' },
+                    h('span', { className: 'orrt-recoveryHint' },
+                      h('code', null, String(slug)),
+                      ` — ${t('health5m')} ${healthUptime(summary.uptime5m)} · ${t('health30m')} ${healthUptime(summary.uptime30m)}`),
+                    expandable
+                      ? h('button', {
+                        type: 'button', className: 'orrt-healthBtn', 'aria-expanded': expanded,
+                        onClick: () => setExpandedProvider((current) => current === slug ? '' : slug),
+                      }, expanded ? t('healthHideEndpoints') : t('healthShowEndpoints'))
+                      : null),
+                  expanded
+                    ? endpoints.map((endpoint) => h('span', { key: endpoint.slug, className: 'orrt-recoveryHint' },
+                      h('code', null, String(endpoint.slug)),
+                      ` — ${t('health5m')} ${healthUptime(endpoint.uptime5m)} · ${t('health30m')} ${healthUptime(endpoint.uptime30m)}`))
+                    : null)
+              }),
+            healthProviders === null && Array.isArray(offer.order) && offer.order.length > 0
+              ? offer.order.map((slug) => h('span', { key: `missing:${slug}`, className: 'orrt-recoveryHint' },
+                h('code', null, String(slug)),
+                ` — ${t('health5m')} — · ${t('health30m')} —`))
+              : null,
+            health.checkedAt
+              ? h('span', { className: 'orrt-recoveryHint' }, t('recoveryHealthLastCheck', { time: healthTime(health.checkedAt) }))
+              : null)
+          : null,
         h('span', { className: 'orrt-recoveryHint' }, t('recoveryChoiceHint')),
         props.hasActiveOverride
           ? h('span', { className: 'orrt-recoveryHint' }, t('recoveryReplacesActive'))
@@ -2021,7 +2275,6 @@ window.__ModuleLoader__.load({
       const t = usePluginT()
       const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
       const { phase, value, error, errorCode, errorParams, refresh } = useTelemetry(sessionId)
-      const [dismissedAt, setDismissedAt] = useState(null)
       const [feedback, setFeedback] = useState('')
       useEffect(() => {
         if (feedback === '') return undefined
@@ -2039,9 +2292,6 @@ window.__ModuleLoader__.load({
       }
       const telemetry = value.telemetry ?? null
       const last = telemetry?.last ?? null
-      const breakers = Array.isArray(value.breakers) ? value.breakers : []
-      const stickyProviders = Array.isArray(value.stickyProviders) ? value.stickyProviders : []
-      const warnings = Array.isArray(telemetry?.warnings) ? telemetry.warnings : []
       const enabled = value.enabled !== false
       const recoveryState = value.recovery ?? {}
       const offers = Array.isArray(recoveryState.offers) ? recoveryState.offers : []
@@ -2049,12 +2299,10 @@ window.__ModuleLoader__.load({
       const durations = Array.isArray(value.recoveryDurationsMs) ? value.recoveryDurationsMs : RECOVERY_DURATIONS_MS
       const defaultDurationMs = Number.isFinite(value.defaultRecoveryMs) ? value.defaultRecoveryMs : DEFAULT_RECOVERY_MS
       if (value.sidebar === false) return null
-      const visibleWarnings = warnings.filter((entry) => entry?.at !== dismissedAt)
-      return h('div', { className: 'orrt-panel' },
-        h('div', { className: 'orrt-panelHead' },
-          h('div', null,
-            h('h2', { className: 'orrt-panelTitle' }, t('panelTitle')),
-            h('p', { className: 'orrt-panelHint' }, t('panelSubtitle')))),
+      const priceChanges = Array.isArray(value.health?.priceChanges)
+        ? value.health.priceChanges.filter((change) => change.at === value.health.checkedAt)
+        : []
+      const overview = [
         !enabled ? h('p', { className: 'orrt-panelHint orrt-warn' }, t('panelDisabled')) : null,
         feedback !== '' ? h('p', { className: 'orrt-recoveryOk', role: 'status' }, feedback) : null,
         recovery.error !== '' ? h('p', { className: 'orrt-recoveryError', role: 'alert' }, recovery.error) : null,
@@ -2065,6 +2313,7 @@ window.__ModuleLoader__.load({
               key: `offer:${offer.route}\u0000${offer.model}:${index}`,
               t, offer, busy: recovery.busy, run: recovery.run,
               durations, defaultDurationMs,
+              health: value.health ?? null,
             })))
           : null,
         overrides.length > 0
@@ -2109,6 +2358,48 @@ window.__ModuleLoader__.load({
         telemetry !== null ? TotalsCard(t('panelTurn'), telemetry.turn, t) : null,
         telemetry !== null ? TotalsCard(t('panelSession'), telemetry.session, t) : null,
         h('p', { className: 'orrt-panelHint' }, t('panelCostNote')),
+      ]
+      return h('div', { className: 'orrt-panel' },
+        h('div', { className: 'orrt-panelHead' },
+          h('div', null,
+            h('h2', { className: 'orrt-panelTitle' }, t('panelTitle')),
+            h('p', { className: 'orrt-panelHint' }, t('panelSubtitle'))),
+          typeof props.openDiagnostics === 'function'
+            ? h('button', {
+              type: 'button', className: 'orrt-healthBtn',
+              onClick: () => { props.openDiagnostics() },
+            }, t('openDiagnosticsTab'))
+            : null),
+        overview,
+        priceChanges.length > 0
+          ? h('div', { className: 'orrt-notice', role: 'status' },
+            h('div', { className: 'orrt-noticeText' },
+              h('strong', null, `${t('noticeTitle')}: `),
+              t('priceChangedNotice', { n: priceChanges.length })))
+          : null,
+        h('p', { className: 'orrt-panelHint' }, t('panelUpdated', { time: new Date().toLocaleTimeString(effectiveLocale() === 'pt' ? 'pt-PT' : effectiveLocale()) })))
+    }
+
+    function DiagnosticsPanel(props) {
+      const t = usePluginT()
+      const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
+      const { phase, value, error, errorCode, errorParams } = useTelemetry(sessionId)
+      const [dismissedAt, setDismissedAt] = useState(null)
+      if (value === null) {
+        return h('div', { className: 'orrt-panel' },
+          h('p', { className: 'orrt-panelHint' }, phase === 'error' ? t('panelError', { message: translateDiagnostic(t, errorCode, error, errorParams) }) : t('panelLoading')))
+      }
+      if (value.sidebar === false) return null
+      const telemetry = value.telemetry ?? null
+      const breakers = Array.isArray(value.breakers) ? value.breakers : []
+      const stickyProviders = Array.isArray(value.stickyProviders) ? value.stickyProviders : []
+      const warnings = Array.isArray(telemetry?.warnings) ? telemetry.warnings : []
+      const visibleWarnings = warnings.filter((entry) => entry?.at !== dismissedAt)
+      return h('div', { className: 'orrt-panel' },
+        h('div', { className: 'orrt-panelHead' },
+          h('div', null,
+            h('h2', { className: 'orrt-panelTitle' }, t('diagnosticsTitle')),
+            h('p', { className: 'orrt-panelHint' }, t('diagnosticsHint')))),
         stickyProviders.length > 0
           ? h('div', { className: 'orrt-panelCard' },
             h('span', { className: 'orrt-panelSection' }, t('panelSticky')),
@@ -2122,10 +2413,11 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 'orrt-panelHint' }, t('panelBreakersEmpty'))
             : breakers.map((entry) => h('div', { key: String(entry.key), className: 'orrt-panelRow' },
               h('span', { className: 'orrt-panelKey' }, String(entry.key).split('\u0000').slice(-1)[0]),
-              h('span', { className: 'orrt-panelVal' }, t('panelBreakerRemaining', {
-                n: Math.ceil((entry.remainingMs ?? 0) / 1000),
-                reason: breakerReasonText(t, entry.lastReason),
-              })) + (entry.streak > 1 ? ` ${t('panelBreakerStreak', { n: entry.streak })}` : '')))),
+              h('span', { className: 'orrt-panelVal' },
+                t('panelBreakerRemaining', {
+                  n: Math.ceil((entry.remainingMs ?? 0) / 1000),
+                  reason: breakerReasonText(t, entry.lastReason),
+                }) + (entry.streak > 1 ? ` ${t('panelBreakerStreak', { n: entry.streak })}` : ''))))),
         h('div', { className: 'orrt-panelCard' },
           h('span', { className: 'orrt-panelSection' }, t('panelWarnings')),
           visibleWarnings.length === 0
@@ -2182,6 +2474,9 @@ window.__ModuleLoader__.load({
       const overrides = Array.isArray(recoveryState.overrides) ? recoveryState.overrides : []
       const durations = Array.isArray(value?.recoveryDurationsMs) ? value.recoveryDurationsMs : RECOVERY_DURATIONS_MS
       const defaultDurationMs = Number.isFinite(value?.defaultRecoveryMs) ? value.defaultRecoveryMs : DEFAULT_RECOVERY_MS
+      const priceChanges = Array.isArray(value?.health?.priceChanges)
+        ? value.health.priceChanges.filter((change) => change.at === value.health.checkedAt)
+        : []
       const genericWarning = latest !== undefined
         && latest.kind !== 'no-option' && latest.kind !== 'recovery-offer'
         && dismissed !== latest.at ? latest : undefined
@@ -2197,6 +2492,7 @@ window.__ModuleLoader__.load({
           key: `offer:${offer.route}\u0000${offer.model}:${index}`,
           t, offer, busy: recovery.busy, run: recovery.run,
           durations, defaultDurationMs, hasActiveOverride: overrides.length > 0,
+          health: value?.health ?? null,
         }))
       })
       if (feedback !== '') {
@@ -2216,6 +2512,12 @@ window.__ModuleLoader__.load({
             onClick: () => setDismissed(genericWarning.at),
           }, '×')))
       }
+      if (priceChanges.length > 0) {
+        nodes.push(h('div', { key: `price:${priceChanges[0].at}:${priceChanges.length}`, className: 'orrt-notice', role: 'status' },
+          h('div', { className: 'orrt-noticeText' },
+            h('strong', null, `${t('noticeTitle')}: `),
+            t('priceChangedNotice', { n: priceChanges.length }))))
+      }
       if (nodes.length === 0) return null
       return h('div', { className: 'orrt-noticeWrap' }, nodes)
     }
@@ -2223,6 +2525,11 @@ window.__ModuleLoader__.load({
     function SidebarTabTitle() {
       const t = usePluginT()
       return h(React.Fragment, null, t('sidebarTitle'))
+    }
+
+    function DiagnosticsTabTitle() {
+      const t = usePluginT()
+      return h(React.Fragment, null, t('diagnosticsTitle'))
     }
 
     return {
@@ -2290,12 +2597,20 @@ window.__ModuleLoader__.load({
             (props) => h(BundleConfigView, props ?? {}),
           ))
 
+          const openDiagnostics = () => {
+            try {
+              const sidebarRight = typeof ctx.get === 'function' ? ctx.get('sidebarRight') : undefined
+              if (sidebarRight !== undefined && typeof sidebarRight.openTab === 'function') {
+                sidebarRight.openTab(DIAGNOSTICS_KIND)
+              }
+            } catch { /* ignore */ }
+          }
           // Right-sidebar telemetry panel. The `sidebar` config toggle hides
           // these entries at render time; the configuration page and host
           // routes stay usable either way.
           ctx.effect(() => slots.inject('sidebar.right.pane.tab', () => slots.register(
             { name: 'sidebar.right.pane.tab', key: PACKAGE_NAME, locale: NS },
-            (props) => h(RoutingPanel, props ?? {}),
+            (props) => h(RoutingPanel, { ...(props ?? {}), openDiagnostics }),
           )), 'openrouter-routing: sidebar panel')
           // Live chip title: re-renders with the plugin's interface language
           // instead of keeping the text captured when the tab was opened.
@@ -2303,6 +2618,16 @@ window.__ModuleLoader__.load({
             { name: 'sidebar.right.pane.tab.title', key: PACKAGE_NAME, locale: NS },
             SidebarTabTitle,
           )), 'openrouter-routing: sidebar tab title')
+          // The secondary diagnostics tab keeps breakers, warnings, sticky
+          // providers and log status out of the primary usage view.
+          ctx.effect(() => slots.inject('sidebar.right.pane.tab', () => slots.register(
+            { name: 'sidebar.right.pane.tab', key: DIAGNOSTICS_ID, locale: NS },
+            (props) => h(DiagnosticsPanel, props ?? {}),
+          )), 'openrouter-routing: diagnostics tab')
+          ctx.effect(() => slots.inject('sidebar.right.pane.tab.title', () => slots.register(
+            { name: 'sidebar.right.pane.tab.title', key: DIAGNOSTICS_ID, locale: NS },
+            DiagnosticsTabTitle,
+          )), 'openrouter-routing: diagnostics tab title')
 
           const openPanel = () => {
             try {
@@ -2330,6 +2655,11 @@ window.__ModuleLoader__.load({
             kind: 'openrouter-routing',
             title: () => translate(effectiveLocale(), 'sidebarTitle'),
           }), 'openrouter-routing: sidebar tab type')
+          tabCtx.effect(() => tabs.register({
+            id: DIAGNOSTICS_ID,
+            kind: DIAGNOSTICS_KIND,
+            title: () => translate(effectiveLocale(), 'diagnosticsTitle'),
+          }), 'openrouter-routing: diagnostics tab type')
         })
       },
     }
